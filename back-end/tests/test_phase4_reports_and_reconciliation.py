@@ -18,7 +18,13 @@ from app.main import app
 from app.modules.accounting.models import Account
 from app.modules.auth.models import User, UserRole
 from app.modules.commercial.models import Invoice, InvoiceStatus, Order
-from app.modules.founders.models import Founder, SharedEvent, SharedEventKind
+from app.modules.founders.models import (
+    ExpenseClaimStatus,
+    Founder,
+    FounderPersonalExpense,
+    SharedEvent,
+    SharedEventKind,
+)
 from app.modules.founders.posting_service import post_shared_event, reverse_shared_event, to_colombo_date, today_colombo
 from app.seed import DEFAULT_PASSWORD, PARTNERS, STANDARD_COA
 
@@ -133,11 +139,42 @@ async def test_rep_01_to_06_reports_and_colombo_dates(pg_phase4_env):
     founders, accounts = await _load_ids(factory)
     today = today_colombo()
 
-    # REP-02: 00:30 Asia/Colombo (19:00 UTC previous day) maps to Colombo date
+    # REP-02: 00:30 Asia/Colombo (19:00 UTC previous day) maps to Colombo date and is bucketed there in API
     utc_dt = datetime(2026, 12, 23, 19, 0, tzinfo=timezone.utc)
     assert to_colombo_date(utc_dt) == date(2026, 12, 24)
+    colombo_date = to_colombo_date(utc_dt)
 
     async with factory() as db:
+        # Income event occurring at 00:30 Colombo on 2026-12-24 (from 19:00 UTC Dec 23)
+        await post_shared_event(
+            db, kind=SharedEventKind.INCOME.value, amount=Decimal("250.00"),
+            actor_founder_id=founders["Janitha"], ledger_account_id=accounts["4010"],
+            source_type="PAYMENT_RECEIPT", source_id="rcpt-colombo-0030", description="00:30 Colombo payment",
+            occurred_on=colombo_date,
+        )
+        # REP-04: Unpaid invoice and legacy SUBMITTED claim must NOT appear in income/expense reports
+        now_utc = datetime.now(timezone.utc)
+        db.add(Invoice(
+            id=str(uuid.uuid4()),
+            invoice_number="INV-UNPAID-REP04",
+            customer_name="Unpaid Client",
+            subtotal_lkr=Decimal("9000.00"),
+            total_amount_lkr=Decimal("9000.00"),
+            status=InvoiceStatus.ISSUED.value,
+            issue_date=now_utc,
+            due_date=now_utc + timedelta(days=7),
+        ))
+        db.add(FounderPersonalExpense(
+            id=str(uuid.uuid4()),
+            expense_number="FEXP-LEGACY-REP04",
+            founder_id=founders["Janitha"],
+            purchase_date=today,
+            vendor="Legacy Vendor",
+            category_account_id=accounts["5010"],
+            amount=Decimal("4321.00"),
+            description="Legacy unapproved claim",
+            status=ExpenseClaimStatus.SUBMITTED.value,
+        ))
         # Event at today-6 (included in weekly)
         await post_shared_event(
             db, kind=SharedEventKind.EXPENSE.value, amount=Decimal("100.00"),
@@ -171,9 +208,16 @@ async def test_rep_01_to_06_reports_and_colombo_dates(pg_phase4_env):
         await db.commit()
 
     # REP-01: weekly includes today-6 (100) minus today's reversal (-500) => -400; excludes today-7 (200)
+    # REP-02: if today is 2026-12-24, 250.00 income appears on 2026-12-24, NOT 2026-12-23
+    dec23 = (await client.get("/api/v1/accounting/income-expenses?period=custom&start_date=2026-12-23&end_date=2026-12-23", headers=h_a)).json()
+    assert Decimal(dec23["total_income_lkr"]) == Decimal("0.00")
+    dec24 = (await client.get("/api/v1/accounting/income-expenses?period=custom&start_date=2026-12-24&end_date=2026-12-24", headers=h_a)).json()
+    assert Decimal(dec24["total_income_lkr"]) == Decimal("250.00")
+
     w = (await client.get("/api/v1/accounting/income-expenses?period=weekly", headers=h_a)).json()
     assert Decimal(w["total_expenses_lkr"]) == Decimal("-400.00")
-    assert Decimal(w["total_income_lkr"]) == Decimal("0.00")
+    expected_w_inc = Decimal("250.00") if (today - timedelta(days=6)) <= colombo_date <= today else Decimal("0.00")
+    assert Decimal(w["total_income_lkr"]) == expected_w_inc
 
     # REP-05: November 2026 still shows 500.00 untouched
     nov = (await client.get("/api/v1/accounting/income-expenses?period=custom&start_date=2026-11-01&end_date=2026-11-30", headers=h_a)).json()
@@ -211,9 +255,13 @@ async def test_rec_01_and_02_random_api_sequence_reconciles(pg_phase4_env):
     founders, accounts = await _load_ids(factory)
     names = list(founders.keys())
     rng = random.Random(12345)
+    voidable_expense_ids: list[str] = []
 
-    for i in range(15):
-        action = rng.choice(["direct_exp", "claim_approve", "payment", "settlement"])
+    for i in range(18):
+        choices = ["direct_exp", "expense", "payment", "settlement"]
+        if voidable_expense_ids:
+            choices.append("expense_void")
+        action = rng.choice(choices)
         amt = f"{rng.randint(100, 50000) / 100:.2f}"
         if action == "direct_exp":
             payer = rng.choice(names)
@@ -224,7 +272,7 @@ async def test_rec_01_and_02_random_api_sequence_reconciles(pg_phase4_env):
                 json={"expense_account_id": accounts[acc], "paid_by_founder_id": founders[payer], "amount": amt, "vendor": f"V{i}", "description": f"D{i}"},
             )
             assert r.status_code == 201
-        elif action == "claim_approve":
+        elif action == "expense":
             payer = rng.choice(names)
             c = await client.post(
                 "/api/v1/founders/expenses",
@@ -233,6 +281,17 @@ async def test_rec_01_and_02_random_api_sequence_reconciles(pg_phase4_env):
             )
             assert c.status_code == 201
             assert c.json()["status"] == "POSTED"
+            voidable_expense_ids.append(c.json()["id"])
+        elif action == "expense_void":
+            eid = voidable_expense_ids.pop(0)
+            voider = rng.choice(names)
+            v = await client.post(
+                f"/api/v1/founders/expenses/{eid}/void",
+                headers=h_map[voider],
+                json={"reason": f"Void in fuzz {i}"},
+            )
+            assert v.status_code == 200
+            assert v.json()["status"] == "VOIDED"
         elif action == "payment":
             collector = rng.choice(names)
             async with factory() as db:
@@ -273,3 +332,38 @@ async def test_rec_01_and_02_random_api_sequence_reconciles(pg_phase4_env):
     assert recon["ledger_balanced"] is True
     assert Decimal(recon["sum_balances_lkr"]) == Decimal("0.00")
     assert all(Decimal(row["difference_lkr"]) == Decimal("0.00") for row in recon["founders"])
+
+
+@pytest.mark.asyncio
+async def test_reconciliation_reports_mismatch_and_blocks_non_admin(pg_phase4_env):
+    client, factory = pg_phase4_env
+    h_f = await _login(client, "janitha@visioncraft.lk")
+
+    # Non-founder customer is blocked (403)
+    reg = await client.post(
+        "/api/v1/auth/register",
+        json={"email": "recon-cust@example.com", "password": "CustomerPassword123!", "full_name": "Cust"},
+    )
+    assert reg.status_code in (200, 201)
+    c_login = await client.post(
+        "/api/v1/auth/login",
+        json={"email": "recon-cust@example.com", "password": "CustomerPassword123!"},
+    )
+    assert (
+        await client.get(
+            "/api/v1/accounting/reconciliation",
+            headers={"Authorization": f"Bearer {c_login.json()['access_token']}"},
+        )
+    ).status_code == 403
+
+    # Corrupt Janitha's current account balance by +12.34 -> reconciliation must report exact diff
+    async with factory() as db:
+        j = (await db.execute(select(Founder).where(Founder.display_name == "Janitha"))).scalar_one()
+        acc = (await db.execute(select(Account).where(Account.id == j.payable_account_id))).scalar_one()
+        acc.current_balance = Decimal("12.34")
+        await db.commit()
+
+    recon = (await client.get("/api/v1/accounting/reconciliation", headers=h_f)).json()
+    assert recon["is_reconciled"] is False
+    j_row = next(r for r in recon["founders"] if r["display_name"] == "Janitha")
+    assert Decimal(j_row["difference_lkr"]) == Decimal("-12.34")

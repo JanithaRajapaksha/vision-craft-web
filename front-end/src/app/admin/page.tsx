@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { Sidebar } from "@/components/layout/sidebar";
 import { Header } from "@/components/layout/header";
 import { formatLKR } from "@/lib/utils";
-import { getStoredUser, getStoredToken, isFounder } from "@/lib/auth";
+import { getStoredUser, getStoredToken, clearAuthSession, isFounder } from "@/lib/auth";
 import Link from "next/link";
 import {
   DollarSign,
@@ -195,6 +195,7 @@ export default function DashboardPage() {
   const [expenseClaims, setExpenseClaims] = useState<ExpenseClaim[]>([]);
   const [settlementOverview, setSettlementOverview] = useState<FounderFinancialOverview | null>(null);
   const [reconciliation, setReconciliation] = useState<ReconciliationStatus | null>(null);
+  const [showReconciliationDetails, setShowReconciliationDetails] = useState(false);
   const [mySettlement, setMySettlement] = useState<FounderSettlementPosition | null>(null);
   const [accounts, setAccounts] = useState<AccountItem[]>([]);
   const [journalEntries, setJournalEntries] = useState<JournalEntry[]>([]);
@@ -248,6 +249,11 @@ export default function DashboardPage() {
 
       // 1. Fetch Founders
       const foundersRes = await fetch("/api/v1/founders", { headers });
+      if (foundersRes.status === 401) {
+        clearAuthSession();
+        router.push("/login?redirect=/admin");
+        return;
+      }
       if (foundersRes.ok) {
         const fData: FounderSummary[] = await foundersRes.json();
         setFounders(fData);
@@ -272,9 +278,19 @@ export default function DashboardPage() {
 
       // 2. Fetch Accounts
       const accountsRes = await fetch("/api/v1/accounting/accounts", { headers });
+      if (accountsRes.status === 401) {
+        clearAuthSession();
+        router.push("/login?redirect=/admin");
+        return;
+      }
       if (accountsRes.ok) {
         const aData = await accountsRes.json();
         setAccounts(aData);
+      } else {
+        setFeedbackMessage({
+          type: "error",
+          text: `Failed to load Chart of Accounts (HTTP ${accountsRes.status}). Please refresh or sign in again.`,
+        });
       }
 
       // 3. Fetch Journal Entries
@@ -454,16 +470,40 @@ export default function DashboardPage() {
     setFeedbackMessage(null);
 
     try {
-      const token = localStorage.getItem("token");
+      const token = getStoredToken();
+      if (!token) {
+        clearAuthSession();
+        router.push("/login?redirect=/admin");
+        return;
+      }
       const headers = {
         "Content-Type": "application/json",
         Authorization: `Bearer ${token}`,
       };
 
-      const expenseAcc = accounts.find((a) => a.code === selectedExpenseAccount);
+      let activeAccounts = accounts;
+      if (activeAccounts.length === 0) {
+        const accountsRes = await fetch("/api/v1/accounting/accounts", {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (accountsRes.status === 401) {
+          clearAuthSession();
+          router.push("/login?redirect=/admin");
+          throw new Error("Your session has expired. Please sign in again.");
+        }
+        if (!accountsRes.ok) {
+          throw new Error(`Could not load Chart of Accounts (HTTP ${accountsRes.status}).`);
+        }
+        activeAccounts = await accountsRes.json();
+        setAccounts(activeAccounts);
+      }
+
+      const expenseAcc = activeAccounts.find((a) => a.code === selectedExpenseAccount);
 
       if (!expenseAcc) {
-        throw new Error("Selected expense account could not be verified in the Chart of Accounts.");
+        throw new Error(
+          `Selected expense account (${selectedExpenseAccount}) could not be verified in the Chart of Accounts.`
+        );
       }
 
       if (expenseType === "company") {
@@ -537,7 +577,7 @@ export default function DashboardPage() {
     }
 
     try {
-      const token = localStorage.getItem("token");
+      const token = getStoredToken();
       const res = await fetch(`/api/v1/accounting/journal/${entryId}/reverse`, {
         method: "POST",
         headers: {
@@ -1017,30 +1057,72 @@ export default function DashboardPage() {
             {/* Reconciliation Check Strip (Section 6 Invariant) */}
             {reconciliation && (
               <div
-                className={`p-3 rounded-xl border text-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 ${
+                className={`p-3 rounded-xl border text-xs space-y-2 ${
                   reconciliation.is_reconciled
                     ? "bg-emerald-50 border-emerald-200 text-emerald-900"
                     : "bg-rose-50 border-rose-200 text-rose-900"
                 }`}
               >
-                <div className="flex items-center space-x-2">
-                  {reconciliation.is_reconciled ? (
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                  ) : (
-                    <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
-                  )}
-                  <span>
-                    <strong>Ledger Reconciliation:</strong>{" "}
-                    {reconciliation.is_reconciled
-                      ? "Reconciled (all founder diffs = 0.00 LKR)"
-                      : "Mismatch detected — inspect founder differences"}
-                  </span>
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                  <div className="flex items-center space-x-2">
+                    {reconciliation.is_reconciled ? (
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    ) : (
+                      <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                    )}
+                    <span>
+                      <strong>Ledger Reconciliation:</strong>{" "}
+                      {reconciliation.is_reconciled
+                        ? "Reconciled (all founder diffs = 0.00 LKR)"
+                        : "Mismatch detected — see founder differences below"}
+                    </span>
+                  </div>
+                  <div className="font-mono text-[11px] flex flex-wrap items-center gap-3">
+                    <span>Sum(Balances): {formatLKR(reconciliation.sum_balances_lkr)}</span>
+                    <span>DR: {formatLKR(reconciliation.total_debits_lkr)}</span>
+                    <span>CR: {formatLKR(reconciliation.total_credits_lkr)}</span>
+                    <button
+                      type="button"
+                      onClick={() => setShowReconciliationDetails((v) => !v)}
+                      className="font-sans underline font-semibold cursor-pointer"
+                    >
+                      {showReconciliationDetails || !reconciliation.is_reconciled ? "Hide Details" : "Details"}
+                    </button>
+                  </div>
                 </div>
-                <div className="font-mono text-[11px] flex items-center space-x-3">
-                  <span>Sum(Balances): {formatLKR(reconciliation.sum_balances_lkr)}</span>
-                  <span>DR: {formatLKR(reconciliation.total_debits_lkr)}</span>
-                  <span>CR: {formatLKR(reconciliation.total_credits_lkr)}</span>
-                </div>
+                {(showReconciliationDetails || !reconciliation.is_reconciled) && (
+                  <div className="overflow-x-auto bg-white rounded-lg border border-slate-200 text-slate-800">
+                    <table className="w-full text-left text-[11px]">
+                      <thead className="bg-slate-50 text-slate-500 uppercase text-[10px] border-b border-slate-200">
+                        <tr>
+                          <th className="py-1.5 px-3">Founder</th>
+                          <th className="py-1.5 px-3 text-right">Shared Bal</th>
+                          <th className="py-1.5 px-3 text-right">Current(f)</th>
+                          <th className="py-1.5 px-3 text-right">+ Inc Share</th>
+                          <th className="py-1.5 px-3 text-right">- Exp Share</th>
+                          <th className="py-1.5 px-3 text-right">Expected</th>
+                          <th className="py-1.5 px-3 text-right">Diff</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 font-mono">
+                        {reconciliation.founders.map((row) => {
+                          const hasDiff = parseFloat(row.difference_lkr) !== 0;
+                          return (
+                            <tr key={row.founder_id} className={hasDiff ? "bg-rose-50 text-rose-900 font-bold" : ""}>
+                              <td className="py-1.5 px-3 font-sans font-semibold">{row.display_name}</td>
+                              <td className="py-1.5 px-3 text-right">{formatLKR(row.shared_balance_lkr)}</td>
+                              <td className="py-1.5 px-3 text-right">{formatLKR(row.current_account_lkr)}</td>
+                              <td className="py-1.5 px-3 text-right">{formatLKR(row.income_share_lkr)}</td>
+                              <td className="py-1.5 px-3 text-right">{formatLKR(row.expense_share_lkr)}</td>
+                              <td className="py-1.5 px-3 text-right">{formatLKR(row.expected_balance_lkr)}</td>
+                              <td className="py-1.5 px-3 text-right">{formatLKR(row.difference_lkr)}</td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
               </div>
             )}
 
