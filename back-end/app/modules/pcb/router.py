@@ -7,11 +7,12 @@ from decimal import Decimal
 from typing import Annotated, List, Optional, Dict, Tuple
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, status
 from fastapi.responses import Response
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
-from app.core.dependencies import get_current_user
-from app.modules.auth.models import User
+from app.core.dependencies import get_current_user, get_optional_user, require_roles
+from app.modules.auth.models import User, UserRole
 from app.modules.commercial.models import (
     Quotation,
     QuotationItem,
@@ -20,6 +21,7 @@ from app.modules.commercial.models import (
     OrderItem,
     OrderStatus,
     PaymentStatus,
+    BusinessSetting,
 )
 from app.modules.commercial.schemas import QuotationResponse, OrderResponse
 from app.modules.commercial.router import get_next_quotation_number, get_next_order_number
@@ -31,28 +33,101 @@ from app.modules.pcb.schemas import (
     GeneratePCBSTLRequest,
     DrillHole,
     CopperPad,
+    UpdateMillingRateRequest,
+    MillingRateResponse,
 )
 
 router = APIRouter(prefix="/pcb", tags=["PCB & Gerber Engineering"])
+
+DEFAULT_PCB_MILLING_RATE = Decimal("15.00")
+
+
+async def get_internal_milling_rate(db: AsyncSession) -> Tuple[Decimal, Optional[BusinessSetting]]:
+    """Retrieve the business's internally configured PCB milling rate (LKR/cm²)."""
+    res = await db.execute(select(BusinessSetting).where(BusinessSetting.key == "pcb_milling_rate_per_cm2"))
+    setting = res.scalar_one_or_none()
+    if setting and setting.value:
+        try:
+            return Decimal(setting.value), setting
+        except Exception:
+            return DEFAULT_PCB_MILLING_RATE, setting
+    return DEFAULT_PCB_MILLING_RATE, setting
+
+
+@router.get("/settings/milling-rate", response_model=MillingRateResponse)
+async def get_configured_milling_rate(
+    db: Annotated[AsyncSession, Depends(get_db)],
+):
+    """Retrieve the current internally configured milling rate (LKR/cm²)."""
+    rate, setting = await get_internal_milling_rate(db)
+    return MillingRateResponse(
+        rate_per_cm2_lkr=rate,
+        milling_rate_per_cm2_lkr=rate,
+        manufacturing_mode="Single-Sided CNC Copper-Clad Board Milling",
+        description=setting.description if setting else "CNC Single-Sided PCB Milling Rate in LKR per cm²",
+        updated_at=setting.updated_at if setting else None,
+        updated_by=setting.updated_by if setting else None,
+    )
+
+
+@router.put("/settings/milling-rate", response_model=MillingRateResponse)
+async def update_configured_milling_rate(
+    payload: UpdateMillingRateRequest,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_roles(UserRole.FOUNDER, UserRole.SUPER_ADMIN))],
+):
+    """Exclusively allow authorized founders to adjust the internal PCB milling rate."""
+    res = await db.execute(select(BusinessSetting).where(BusinessSetting.key == "pcb_milling_rate_per_cm2"))
+    setting = res.scalar_one_or_none()
+    if not setting:
+        setting = BusinessSetting(
+            key="pcb_milling_rate_per_cm2",
+            value=str(payload.rate_per_cm2_lkr),
+            description="CNC Single-Sided PCB Milling Rate in LKR per cm²",
+            updated_by=current_user.full_name,
+        )
+        db.add(setting)
+    else:
+        setting.value = str(payload.rate_per_cm2_lkr)
+        setting.updated_by = current_user.full_name
+        setting.updated_at = datetime.now(timezone.utc)
+
+    await db.commit()
+    await db.refresh(setting)
+    return MillingRateResponse(
+        rate_per_cm2_lkr=Decimal(setting.value),
+        milling_rate_per_cm2_lkr=Decimal(setting.value),
+        manufacturing_mode="Single-Sided CNC Copper-Clad Board Milling",
+        description=setting.description,
+        updated_at=setting.updated_at,
+        updated_by=setting.updated_by,
+    )
 
 
 @router.post("/upload-and-analyze", response_model=PCBAnalysisResponse)
 async def upload_and_analyze_pcb(
     files: List[UploadFile] = File(...),
-    rate_per_cm2_lkr: Decimal = Form(Decimal("15.00")),
+    rate_per_cm2_lkr: Optional[Decimal] = Form(None),
     pcb_thickness_mm: float = Form(1.6),
-    solder_mask_color: str = Form("Green"),
+    solder_mask_color: str = Form("Bare Copper CNC"),
+    db: Annotated[AsyncSession, Depends(get_db)] = None,
 ):
     """
     Accepts one ZIP archive or a set of Gerber files (.gm1/.gko, .gtl, .gbl, .drl).
-    Identifies layers, parses contours, drill holes, and copper pads,
-    calculates surface area (cm²), and computes pricing.
+    Calculates surface area (cm²) and computes single-sided CNC milling price using
+    the internally configured business rate. Customers cannot override the internal rate.
+    Rejects double-sided PCB designs.
     """
     if not files:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="No Gerber or drill files were provided.",
         )
+
+    # Always enforce internal business rate from database
+    configured_rate = DEFAULT_PCB_MILLING_RATE
+    if db:
+        configured_rate, _ = await get_internal_milling_rate(db)
 
     extracted: Dict[str, Tuple[str, str]] = {}
     primary_name = "PCB_Design"
@@ -95,11 +170,17 @@ async def upload_and_analyze_pcb(
             detail="Could not extract any valid RS-274X Gerber or Excellon drill layers from the uploaded package.",
         )
 
-    analysis = GerberEngine.analyze_pcb_package(
-        files=extracted,
-        rate_per_cm2_lkr=rate_per_cm2_lkr,
-        pcb_thickness_mm=pcb_thickness_mm,
-    )
+    try:
+        analysis = GerberEngine.analyze_pcb_package(
+            files=extracted,
+            rate_per_cm2_lkr=configured_rate,
+            pcb_thickness_mm=pcb_thickness_mm,
+        )
+    except ValueError as ve:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(ve),
+        )
 
     return PCBAnalysisResponse(
         board_name=primary_name,
@@ -129,23 +210,30 @@ async def upload_and_analyze_pcb(
 
 @router.post("/sample-board", response_model=PCBAnalysisResponse)
 async def generate_and_analyze_sample_board(
-    rate_per_cm2_lkr: Decimal = Decimal("15.00"),
+    rate_per_cm2_lkr: Optional[Decimal] = None,
     pcb_thickness_mm: float = 1.6,
+    db: Annotated[AsyncSession, Depends(get_db)] = None,
 ):
     """
-    1-Click Benchmark Test: Generates a standard 50x50mm 2-layer PCB package
-    with drill hits, SMD pads, and traces, and runs full analysis.
+    Benchmark Test: Generates a standard 50x50mm single-sided PCB package
+    with drill hits, SMD pads, and traces, and runs full CNC milling analysis.
     """
+    configured_rate = DEFAULT_PCB_MILLING_RATE
+    if db:
+        configured_rate, _ = await get_internal_milling_rate(db)
+    elif rate_per_cm2_lkr is not None:
+        configured_rate = rate_per_cm2_lkr
+
     sample_zip = GerberEngine.generate_sample_pcb_package()
     extracted = GerberEngine.identify_and_extract_files(sample_zip, "Benchmark_PCB.zip")
     analysis = GerberEngine.analyze_pcb_package(
         files=extracted,
-        rate_per_cm2_lkr=rate_per_cm2_lkr,
+        rate_per_cm2_lkr=configured_rate,
         pcb_thickness_mm=pcb_thickness_mm,
     )
 
     return PCBAnalysisResponse(
-        board_name="Benchmark_50x50mm_2Layer",
+        board_name="Benchmark_50x50mm_SingleLayer",
         width_mm=analysis["width_mm"],
         length_mm=analysis["length_mm"],
         thickness_mm=analysis["thickness_mm"],
@@ -197,28 +285,56 @@ async def generate_pcb_stl_model(payload: GeneratePCBSTLRequest):
 async def create_quotation_from_pcb(
     payload: PCBQuotationRequest,
     db: Annotated[AsyncSession, Depends(get_db)],
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[Optional[User], Depends(get_optional_user)] = None,
 ):
-    """Generates a formal VisionCraft quotation for custom PCB Fabrication."""
+    """Generates an estimated quotation for single-sided CNC PCB milling. Open to guests and registered customers."""
+    if not payload.customer_name or not payload.customer_name.strip():
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Customer name is required.")
+    if not payload.customer_email and not payload.customer_phone:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="At least one contact method (email or phone) is required.")
+
+    configured_rate, _ = await get_internal_milling_rate(db)
     quote_number = await get_next_quotation_number(db)
     now = datetime.now(timezone.utc)
     valid_until = now + timedelta(days=14)
 
-    total_price = (payload.unit_price_lkr * Decimal(str(payload.quantity))).quantize(Decimal("0.01"))
+    # Calculate price using internal rate (min 500 LKR)
+    calc_unit_price = Decimal(str(payload.area_cm2)) * configured_rate
+    unit_price = max(Decimal("500.00"), calc_unit_price).quantize(Decimal("0.01"))
+    total_price = (unit_price * Decimal(str(payload.quantity))).quantize(Decimal("0.01"))
+
+    tech_details = {
+        "board_name": payload.board_name,
+        "width_mm": payload.width_mm,
+        "length_mm": payload.length_mm,
+        "thickness_mm": payload.thickness_mm,
+        "area_cm2": payload.area_cm2,
+        "milling_area_cm2": payload.area_cm2,
+        "layer_count": 1,
+        "rate_per_cm2_lkr": str(configured_rate),
+        "estimated_milling_cost_lkr": str(unit_price),
+        "solder_mask_color": "Bare Copper CNC",
+        "manufacturing": "Single-Sided CNC Copper-Clad Board Milling",
+    }
 
     quotation = Quotation(
         id=str(uuid.uuid4()),
         quotation_number=quote_number,
-        customer_name=payload.customer_name,
+        customer_name=payload.customer_name.strip(),
         customer_phone=payload.customer_phone,
         customer_email=payload.customer_email,
         status=QuotationStatus.DRAFT.value,
         subtotal_lkr=total_price,
         discount_lkr=Decimal("0.00"),
         total_amount_lkr=total_price,
+        estimated_amount_lkr=total_price,
+        final_amount_lkr=None,
+        price_revisions=[],
+        technical_details=tech_details,
+        estimate_notice="Notice: This quotation is an initial estimate. The final price may change after technical toolpath and machining review.",
         valid_until=valid_until,
         notes=payload.notes,
-        created_by_partner=payload.created_by_partner or current_user.full_name,
+        created_by_partner=current_user.full_name if current_user else "Guest Checkout",
         created_at=now,
     )
     db.add(quotation)
@@ -228,17 +344,16 @@ async def create_quotation_from_pcb(
         id=str(uuid.uuid4()),
         quotation_id=quotation.id,
         slicing_job_id=None,
-        title=f"PCB Fabrication: {payload.board_name}",
+        title=f"Single-Sided PCB Milling: {payload.board_name}",
         description=(
-            f"Size: {payload.width_mm}×{payload.length_mm} mm ({payload.area_cm2} cm²), "
-            f"Layers: {payload.layer_count}, Mask: {payload.solder_mask_color}, FR-4 {payload.thickness_mm}mm"
+            f"CNC Circuit Milling on Single-Sided Copper-Clad FR4: {payload.width_mm}×{payload.length_mm} mm ({payload.area_cm2} cm²)"
         ),
-        material=f"FR-4 {payload.layer_count}-Layer ({payload.solder_mask_color})",
+        material="FR4 Copper-Clad (Single-Sided CNC)",
         layer_height_mm=Decimal(str(payload.thickness_mm)),
         filament_grams=Decimal(str(payload.area_cm2)),
-        estimated_hours=Decimal("24.00"),
+        estimated_hours=Decimal("2.00"),
         quantity=payload.quantity,
-        unit_price_lkr=payload.unit_price_lkr,
+        unit_price_lkr=unit_price,
         total_price_lkr=total_price,
     )
     db.add(item)
@@ -252,28 +367,56 @@ async def create_quotation_from_pcb(
 async def create_order_from_pcb(
     payload: PCBOrderRequest,
     db: Annotated[AsyncSession, Depends(get_db)],
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[Optional[User], Depends(get_optional_user)] = None,
 ):
-    """Queues a PCB fabrication order into the active production queue."""
+    """Queues a single-sided PCB fabrication request. Open to guests and registered customers."""
+    if not payload.customer_name or not payload.customer_name.strip():
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Customer name is required.")
+    if not payload.customer_email and not payload.customer_phone:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="At least one contact method (email or phone) is required.")
+
+    configured_rate, _ = await get_internal_milling_rate(db)
     order_number = await get_next_order_number(db)
     now = datetime.now(timezone.utc)
 
-    total_price = (payload.unit_price_lkr * Decimal(str(payload.quantity))).quantize(Decimal("0.01"))
+    calc_unit_price = Decimal(str(payload.area_cm2)) * configured_rate
+    unit_price = max(Decimal("500.00"), calc_unit_price).quantize(Decimal("0.01"))
+    total_price = (unit_price * Decimal(str(payload.quantity))).quantize(Decimal("0.01"))
+
+    tech_details = {
+        "board_name": payload.board_name,
+        "width_mm": payload.width_mm,
+        "length_mm": payload.length_mm,
+        "thickness_mm": payload.thickness_mm,
+        "area_cm2": payload.area_cm2,
+        "milling_area_cm2": payload.area_cm2,
+        "layer_count": 1,
+        "rate_per_cm2_lkr": str(configured_rate),
+        "estimated_milling_cost_lkr": str(unit_price),
+        "solder_mask_color": "Bare Copper CNC",
+        "manufacturing": "Single-Sided CNC Copper-Clad Board Milling",
+    }
 
     order = Order(
         id=str(uuid.uuid4()),
         order_number=order_number,
-        customer_name=payload.customer_name,
+        order_type="PCB_PRINTING",
+        customer_name=payload.customer_name.strip(),
         customer_phone=payload.customer_phone,
         customer_email=payload.customer_email,
         status=OrderStatus.QUEUED.value,
         payment_status=PaymentStatus.UNPAID.value,
         paid_amount_lkr=Decimal("0.00"),
         payment_method=None,
+        payment_collected_by=None,
         paid_at=None,
+        estimated_amount_lkr=total_price,
         total_amount_lkr=total_price,
+        final_amount_lkr=None,
+        price_revisions=[],
+        technical_details=tech_details,
         notes=payload.notes,
-        assigned_partner=payload.assigned_partner or current_user.full_name,
+        assigned_partner=payload.assigned_partner or "Janitha",
         created_at=now,
     )
     db.add(order)
@@ -283,17 +426,16 @@ async def create_order_from_pcb(
         id=str(uuid.uuid4()),
         order_id=order.id,
         slicing_job_id=None,
-        title=f"PCB Fabrication: {payload.board_name}",
+        title=f"Single-Sided PCB Milling: {payload.board_name}",
         description=(
-            f"Size: {payload.width_mm}×{payload.length_mm} mm ({payload.area_cm2} cm²), "
-            f"Layers: {payload.layer_count}, Mask: {payload.solder_mask_color}, FR-4 {payload.thickness_mm}mm"
+            f"Size: {payload.width_mm}×{payload.length_mm} mm ({payload.area_cm2} cm²), Single-Sided FR4 CNC Milling"
         ),
-        material=f"FR-4 {payload.layer_count}-Layer ({payload.solder_mask_color})",
+        material="FR-4 Copper-Clad (Single-Sided CNC)",
         layer_height_mm=Decimal(str(payload.thickness_mm)),
         filament_grams=Decimal(str(payload.area_cm2)),
-        estimated_hours=Decimal("24.00"),
+        estimated_hours=Decimal("2.00"),
         quantity=payload.quantity,
-        unit_price_lkr=payload.unit_price_lkr,
+        unit_price_lkr=unit_price,
         total_price_lkr=total_price,
     )
     db.add(item)

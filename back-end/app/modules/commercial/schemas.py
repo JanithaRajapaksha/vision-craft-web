@@ -34,19 +34,25 @@ class CreateCustomerInquiryRequest(BaseModel):
     title: str = Field(..., min_length=2, max_length=255)
     description: Optional[str] = None
     quantity: int = Field(default=1, ge=1, le=10000)
+    customer_name: Optional[str] = None
+    customer_email: Optional[str] = None
     customer_phone: Optional[str] = None
     notes: Optional[str] = None
 
 
 class RecordPaymentRequest(BaseModel):
-    payment_status: str = Field(default="PAID", description="UNPAID, PARTIALLY_PAID, PAID")
-    paid_amount_lkr: Optional[Decimal] = None
-    payment_method: str = "Commercial Bank Transfer"
-    payment_collected_by: Optional[str] = "Janitha"
+    model_config = ConfigDict(populate_by_name=True)
+
+    payment_status: Optional[str] = Field(default=None, description="UNPAID, PARTIALLY_PAID, PAID")
+    paid_amount_lkr: Optional[Decimal] = Field(default=None, alias="amount_paid_lkr")
+    payment_method: str = "Cash"
+    payment_collected_by: Optional[str] = Field(default=None, alias="collected_by_partner")
+    notes: Optional[str] = None
 
 
 class UpdateOrderStatusRequest(BaseModel):
     status: str = Field(..., description="QUEUED, IN_PROGRESS, COMPLETED, DELIVERED, CANCELLED")
+    override_workflow: bool = Field(default=False, description="Explicit founder override to bypass completion requirements")
 
 
 class QuotationItemResponse(BaseModel):
@@ -66,6 +72,44 @@ class QuotationItemResponse(BaseModel):
     total_price_lkr: Decimal
 
 
+class ReviseQuotationPriceRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    final_amount_lkr: Decimal = Field(..., gt=0, alias="revised_amount_lkr")
+    price_revision_notes: Optional[str] = Field(default=None, alias="revision_notes")
+
+
+class ConfirmPriceRequest(BaseModel):
+    confirmed: bool = True
+    notes: Optional[str] = None
+
+
+class GenerateInvoiceRequest(BaseModel):
+    due_days: int = Field(default=14, ge=1, le=90)
+    notes: Optional[str] = None
+
+
+class InvoiceResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    invoice_number: str
+    quotation_id: Optional[str] = None
+    order_id: Optional[str] = None
+    customer_name: str
+    customer_phone: Optional[str] = None
+    customer_email: Optional[str] = None
+    subtotal_lkr: Decimal
+    discount_lkr: Decimal
+    total_amount_lkr: Decimal
+    status: str
+    issue_date: datetime
+    due_date: datetime
+    notes: Optional[str] = None
+    created_by_partner: str
+    created_at: datetime
+
+
 class QuotationResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -79,11 +123,19 @@ class QuotationResponse(BaseModel):
     subtotal_lkr: Decimal
     discount_lkr: Decimal
     total_amount_lkr: Decimal
+    estimated_amount_lkr: Decimal = Decimal("0.00")
+    final_amount_lkr: Optional[Decimal] = None
+    price_revision_notes: Optional[str] = None
+    price_revisions: List[dict] = []
+    technical_details: Optional[dict] = None
+    approved_by_partner: Optional[str] = None
+    estimate_notice: str = "Notice: This quotation is an initial estimate. The final price may change after technical review."
     valid_until: datetime
     notes: Optional[str] = None
     created_by_partner: str
     created_at: datetime
     items: List[QuotationItemResponse] = []
+    invoice: Optional[InvoiceResponse] = None
 
 
 class OrderItemResponse(BaseModel):
@@ -108,6 +160,7 @@ class OrderResponse(BaseModel):
 
     id: str
     order_number: str
+    order_type: str = "3D_PRINTING"
     quotation_id: Optional[str] = None
     client_id: Optional[str] = None
     customer_name: str
@@ -119,9 +172,17 @@ class OrderResponse(BaseModel):
     payment_method: Optional[str] = None
     payment_collected_by: Optional[str] = None
     paid_at: Optional[datetime] = None
+    estimated_amount_lkr: Decimal = Decimal("0.00")
     total_amount_lkr: Decimal
+    final_amount_lkr: Optional[Decimal] = None
+    price_revision_notes: Optional[str] = None
+    price_revisions: List[dict] = []
+    technical_details: Optional[dict] = None
+    approved_by_partner: Optional[str] = None
+    invoice_id: Optional[str] = None
     notes: Optional[str] = None
     assigned_partner: str
     created_at: datetime
     items: List[OrderItemResponse] = []
+    invoice: Optional[InvoiceResponse] = None
 

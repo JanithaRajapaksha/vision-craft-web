@@ -45,5 +45,101 @@ class PersonalExpenseClaimResponse(BaseModel):
 
 
 class ReimbursePaymentRequest(BaseModel):
-    payment_account_id: str = Field(description="Company Bank Account ID (e.g. 1011 Commercial Bank)")
+    payment_account_id: str = Field(description="Company Operating Account ID (e.g. 1011 Company Operating Account)")
     reference_number: Optional[str] = None
+
+
+class SettlementTransfer(BaseModel):
+    from_founder_id: str
+    from_founder_name: str
+    to_founder_id: str
+    to_founder_name: str
+    amount_lkr: Decimal
+    description: str
+
+
+class FounderSettlementPosition(BaseModel):
+    founder_id: str
+    user_id: str
+    display_name: str
+    ownership_percentage: Decimal
+    total_contributed_lkr: Decimal
+    personal_expenses_paid_lkr: Decimal
+    customer_payments_received_lkr: Decimal = Decimal("0.00")
+    withdrawals_lkr: Decimal = Decimal("0.00")
+    reimbursements_received_lkr: Decimal = Decimal("0.00")
+    settlements_paid_lkr: Decimal = Decimal("0.00")
+    settlements_received_lkr: Decimal = Decimal("0.00")
+    amounts_owed_to_others_lkr: Decimal = Decimal("0.00")
+    amounts_owed_by_others_lkr: Decimal = Decimal("0.00")
+    total_net_invested_lkr: Decimal
+    fair_share_lkr: Decimal
+    net_balance_lkr: Decimal
+    current_net_position_lkr: Decimal = Decimal("0.00")
+    status: str
+    status_label: str
+    amount_to_receive_lkr: Decimal
+    amount_to_pay_lkr: Decimal
+
+
+class FounderSettlementRecord(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    settlement_number: str
+    from_founder_id: str
+    from_founder_name: str
+    to_founder_id: str
+    to_founder_name: str
+    amount_lkr: Decimal
+    settlement_date: date
+    description: str
+    status: str
+    recorded_by_name: Optional[str] = None
+    confirmed_by_name: Optional[str] = None
+    confirmed_at: Optional[datetime] = None
+    created_at: datetime
+
+
+class CreateSettlementRequest(BaseModel):
+    from_founder_id: Optional[str] = None
+    to_founder_id: str
+    amount_lkr: Decimal = Field(..., gt=0)
+    settlement_date: Optional[date] = None
+    description: str = Field(..., min_length=2)
+    confirmed: bool = True
+
+
+class CreateContributionRequest(BaseModel):
+    founder_id: Optional[str] = None
+    amount_lkr: Decimal = Field(..., gt=0)
+    contribution_date: Optional[date] = None
+    description: str = "Capital Contribution"
+
+
+class CreateWithdrawalRequest(BaseModel):
+    founder_id: Optional[str] = None
+    amount_lkr: Decimal = Field(..., gt=0)
+    withdrawal_date: Optional[date] = None
+    description: str = "Founder Drawing / Withdrawal"
+
+
+class FounderFinancialOverview(BaseModel):
+    total_pool_invested_lkr: Decimal
+    fair_share_per_founder_lkr: Decimal
+    positions: List[FounderSettlementPosition]
+    simplified_settlement_transfers: List[SettlementTransfer]
+    settlements_history: List[FounderSettlementRecord] = []
+    total_group_expenditure_lkr: Optional[Decimal] = None
+    per_founder_fair_share_lkr: Optional[Decimal] = None
+    transfers: Optional[List[SettlementTransfer]] = None
+
+
+SplitwiseSettlementOverview = FounderFinancialOverview
+
+
+class RecordSettlementPaymentRequest(BaseModel):
+    from_founder_id: str
+    to_founder_id: str
+    amount_lkr: Decimal = Field(..., gt=0)
+    notes: Optional[str] = None

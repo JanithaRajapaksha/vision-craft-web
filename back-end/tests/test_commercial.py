@@ -174,3 +174,99 @@ async def test_customer_portal_isolation(async_client: AsyncClient):
     assert forbidden_res.status_code == 403
 
 
+@pytest.mark.asyncio
+async def test_quotation_estimate_revision_and_invoice_workflow(async_client: AsyncClient):
+    # 1. Login Founder & Register Customer
+    founder_login = await async_client.post(
+        "/api/v1/auth/login",
+        json={"email": "janitha@visioncraft.lk", "password": "Password123!"},
+    )
+    founder_token = founder_login.json()["access_token"]
+    founder_headers = {"Authorization": f"Bearer {founder_token}"}
+
+    cust_reg = await async_client.post(
+        "/api/v1/auth/register",
+        json={"email": "dilshan@autotech.lk", "password": "Password123!", "full_name": "Dilshan Gamage"},
+    )
+    cust_token = cust_reg.json()["access_token"]
+    cust_headers = {"Authorization": f"Bearer {cust_token}"}
+
+    # 2. Slice a model & create initial Estimate Quotation
+    cube = create_cube_bytes(20.0)
+    upload_res = await async_client.post(
+        "/api/v1/3d-printing/upload-and-slice",
+        files={"file": ("bracket_v2.stl", cube, "application/octet-stream")},
+        data={"layer_height": "0.20", "infill_percentage": "20", "material": "PLA+", "rate_per_gram": "25.0"},
+        headers=cust_headers,
+    )
+    job_id = upload_res.json()["job_id"]
+
+    quote_res = await async_client.post(
+        "/api/v1/commercial/quotations/from-slice",
+        json={
+            "slicing_job_id": job_id,
+            "customer_name": "Dilshan Gamage",
+            "customer_email": "dilshan@autotech.lk",
+            "quantity": 2,
+        },
+        headers=cust_headers,
+    )
+    assert quote_res.status_code == 201
+    quote = quote_res.json()
+    quote_id = quote["id"]
+    estimated_amount = Decimal(str(quote["estimated_amount_lkr"]))
+    assert estimated_amount > 0
+    assert "initial estimate" in quote["estimate_notice"].lower()
+    assert quote["status"] == "DRAFT"
+
+    # 3. Customer accepts initial estimate
+    accept_est_res = await async_client.post(
+        f"/api/v1/commercial/quotations/{quote_id}/accept-estimate",
+        headers=cust_headers,
+    )
+    assert accept_est_res.status_code == 200
+    assert accept_est_res.json()["status"] == "ESTIMATE_ACCEPTED"
+
+    # 4. Founder reviews machining conditions and revises price (e.g. specialized micro-infill)
+    revised_amount = (estimated_amount * Decimal("1.20")).quantize(Decimal("0.01"))
+    revise_res = await async_client.patch(
+        f"/api/v1/commercial/quotations/{quote_id}/revise-price",
+        json={
+            "final_amount_lkr": float(revised_amount),
+            "price_revision_notes": "Required 0.1mm micro-layering and high-temp annealing.",
+        },
+        headers=founder_headers,
+    )
+    assert revise_res.status_code == 200
+    revised_quote = revise_res.json()
+    assert revised_quote["status"] == "PRICE_REVISED"
+    assert Decimal(str(revised_quote["final_amount_lkr"])) == revised_amount
+
+    # 5. Customer approves the revised final price
+    confirm_res = await async_client.post(
+        f"/api/v1/commercial/quotations/{quote_id}/customer-confirm-revision",
+        json={"confirmed": True, "notes": "Approved with technical annealing."},
+        headers=cust_headers,
+    )
+    assert confirm_res.status_code == 200
+    assert confirm_res.json()["status"] == "CONFIRMED"
+
+    # 6. Founder generates the Official Final Invoice
+    invoice_res = await async_client.post(
+        f"/api/v1/commercial/quotations/{quote_id}/generate-invoice",
+        json={"due_days": 14, "notes": "Payment due upon collection."},
+        headers=founder_headers,
+    )
+    assert invoice_res.status_code == 201
+    invoice = invoice_res.json()
+    assert invoice["invoice_number"].startswith("INV-")
+    assert Decimal(str(invoice["total_amount_lkr"])) == revised_amount
+    assert invoice["status"] == "ISSUED"
+
+    # 7. Customer views their issued invoices
+    my_invoices = await async_client.get("/api/v1/commercial/my-invoices", headers=cust_headers)
+    assert my_invoices.status_code == 200
+    assert any(inv["id"] == invoice["id"] for inv in my_invoices.json())
+
+
+

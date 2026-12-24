@@ -16,7 +16,6 @@ async def test_gerber_engine_sample_and_analysis():
     assert "outline" in extracted
     assert "drill" in extracted
     assert "top_copper" in extracted
-    assert "bottom_copper" in extracted
 
     # 3. Analyze package
     analysis = GerberEngine.analyze_pcb_package(
@@ -27,10 +26,10 @@ async def test_gerber_engine_sample_and_analysis():
     assert analysis["width_mm"] == 50.0
     assert analysis["length_mm"] == 50.0
     assert analysis["area_cm2"] == 25.0
-    assert analysis["layer_count"] == 2
+    assert analysis["layer_count"] == 1
     assert analysis["hole_count"] >= 20
     assert analysis["top_pad_count"] >= 10
-    # 25 cm² * 15 LKR * 1.25 (2-layer) = 468.75 -> base minimum 500.00 LKR
+    # 25 cm² * 15 LKR = 375.00 LKR -> base minimum 500.00 LKR
     assert analysis["calculated_price_lkr"] == Decimal("500.00")
 
     # 4. Generate 3D binary STL
@@ -51,13 +50,13 @@ async def test_pcb_sample_board_api(async_client: AsyncClient):
     )
     assert res.status_code == 200
     data = res.json()
-    assert data["board_name"] == "Benchmark_50x50mm_2Layer"
+    assert data["board_name"] == "Benchmark_50x50mm_SingleLayer"
     assert data["width_mm"] == 50.0
     assert data["length_mm"] == 50.0
     assert data["area_cm2"] == 25.0
-    assert data["layer_count"] == 2
-    # 25 cm² * 20 LKR * 1.25 = 625.00 LKR
-    assert Decimal(str(data["calculated_price_lkr"])) == Decimal("625.00")
+    assert data["layer_count"] == 1
+    # 25 cm² * 15.00 LKR (internal configured rate) = 375.00 -> base minimum 500.00 LKR
+    assert Decimal(str(data["calculated_price_lkr"])) == Decimal("500.00")
     assert len(data["drills"]) > 0
     assert len(data["top_pads"]) > 0
 
@@ -111,7 +110,7 @@ async def test_pcb_quotation_and_order_flow(async_client: AsyncClient):
         "width_mm": 50.0,
         "length_mm": 50.0,
         "area_cm2": 25.0,
-        "layer_count": 2,
+        "layer_count": 1,
         "thickness_mm": 1.6,
         "solder_mask_color": "Green",
         "quantity": 5,
@@ -125,7 +124,7 @@ async def test_pcb_quotation_and_order_flow(async_client: AsyncClient):
     q_data = q_res.json()
     assert q_data["quotation_number"].startswith("QT-")
     assert Decimal(str(q_data["total_amount_lkr"])) == Decimal("2500.00")
-    assert "PCB Fabrication: Sensor_Module_V3" in q_data["items"][0]["title"]
+    assert "Single-Sided PCB Milling: Sensor_Module_V3" in q_data["items"][0]["title"]
 
     # 2. Create PCB Order
     order_payload = {
@@ -136,7 +135,7 @@ async def test_pcb_quotation_and_order_flow(async_client: AsyncClient):
         "width_mm": 50.0,
         "length_mm": 50.0,
         "area_cm2": 25.0,
-        "layer_count": 2,
+        "layer_count": 1,
         "thickness_mm": 1.6,
         "solder_mask_color": "Green",
         "quantity": 5,
@@ -168,7 +167,7 @@ async def test_pcb_quotation_and_order_flow(async_client: AsyncClient):
         json={
             "payment_status": "PAID",
             "paid_amount_lkr": "2500.00",
-            "payment_method": "Commercial Bank Transfer",
+            "payment_method": "Bank Transfer",
             "payment_collected_by": "Lalitha",
         },
         headers=headers,

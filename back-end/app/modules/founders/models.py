@@ -166,3 +166,115 @@ class FounderProfitShare(Base):
     )
     founder: Mapped["Founder"] = relationship("Founder", back_populates="profit_shares")
 
+
+class FounderSettlementStatus(str, enum.Enum):
+    PENDING = "PENDING"
+    CONFIRMED = "CONFIRMED"
+
+
+class FounderSettlement(Base):
+    __tablename__ = "founder_settlements"
+
+    id: Mapped[str] = mapped_column(
+        String(36), primary_key=True, default=lambda: str(uuid.uuid4())
+    )
+    settlement_number: Mapped[str] = mapped_column(String(50), unique=True, index=True, nullable=False)
+    from_founder_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("founders.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    to_founder_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("founders.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    amount: Mapped[Decimal] = mapped_column(Numeric(15, 2), nullable=False)
+    settlement_date: Mapped[date] = mapped_column(Date, nullable=False, default=date.today)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(50), default=FounderSettlementStatus.CONFIRMED.value, nullable=False, index=True
+    )
+    recorded_by_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    confirmed_by_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    confirmed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
+    )
+
+    from_founder: Mapped["Founder"] = relationship("Founder", foreign_keys=[from_founder_id])
+    to_founder: Mapped["Founder"] = relationship("Founder", foreign_keys=[to_founder_id])
+
+
+class FounderContribution(Base):
+    __tablename__ = "founder_contributions"
+
+    id: Mapped[str] = mapped_column(
+        String(36), primary_key=True, default=lambda: str(uuid.uuid4())
+    )
+    contribution_number: Mapped[str] = mapped_column(String(50), unique=True, index=True, nullable=False)
+    founder_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("founders.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    amount: Mapped[Decimal] = mapped_column(Numeric(15, 2), nullable=False)
+    contribution_date: Mapped[date] = mapped_column(Date, nullable=False, default=date.today)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
+    )
+
+    founder: Mapped["Founder"] = relationship("Founder")
+
+
+class FounderWithdrawal(Base):
+    __tablename__ = "founder_withdrawals"
+
+    id: Mapped[str] = mapped_column(
+        String(36), primary_key=True, default=lambda: str(uuid.uuid4())
+    )
+    withdrawal_number: Mapped[str] = mapped_column(String(50), unique=True, index=True, nullable=False)
+    founder_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("founders.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    amount: Mapped[Decimal] = mapped_column(Numeric(15, 2), nullable=False)
+    withdrawal_date: Mapped[date] = mapped_column(Date, nullable=False, default=date.today)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
+    )
+
+    founder: Mapped["Founder"] = relationship("Founder")
+
+
+class CustomerPaymentReceipt(Base):
+    __tablename__ = "customer_payment_receipts"
+
+    id: Mapped[str] = mapped_column(
+        String(36), primary_key=True, default=lambda: str(uuid.uuid4())
+    )
+    receipt_number: Mapped[str] = mapped_column(String(50), unique=True, index=True, nullable=False)
+    order_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("orders.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    invoice_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("invoices.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    collected_by_founder_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("founders.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    amount: Mapped[Decimal] = mapped_column(Numeric(15, 2), nullable=False)
+    payment_method: Mapped[str] = mapped_column(String(100), default="Cash", nullable=False)
+    payment_date: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
+    )
+    notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    recorded_by_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
+    )
+
+    founder: Mapped["Founder"] = relationship("Founder")
+
+

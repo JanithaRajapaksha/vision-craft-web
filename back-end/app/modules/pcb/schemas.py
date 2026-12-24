@@ -1,7 +1,7 @@
 """PCB Module Pydantic Schemas."""
 from decimal import Decimal
 from typing import Optional, List, Dict, Any
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict
 
 
 class DrillHole(BaseModel):
@@ -51,12 +51,12 @@ class PCBQuotationRequest(BaseModel):
     width_mm: float = Field(..., gt=0)
     length_mm: float = Field(..., gt=0)
     area_cm2: float = Field(..., gt=0)
-    layer_count: int = Field(default=2, ge=1, le=4)
+    layer_count: int = Field(default=1, ge=1, le=1)  # Strictly single-sided PCB
     thickness_mm: float = Field(default=1.6, gt=0)
-    solder_mask_color: str = Field(default="Green", max_length=50)
+    solder_mask_color: str = Field(default="Bare Copper CNC", max_length=50)
     quantity: int = Field(default=1, ge=1, le=5000)
-    rate_per_cm2_lkr: Decimal = Field(default=Decimal("15.00"), gt=0)
-    unit_price_lkr: Decimal = Field(..., gt=0)
+    rate_per_cm2_lkr: Optional[Decimal] = None
+    unit_price_lkr: Optional[Decimal] = None
     notes: Optional[str] = None
     created_by_partner: Optional[str] = "Janitha"
 
@@ -69,13 +69,30 @@ class PCBOrderRequest(BaseModel):
     width_mm: float = Field(..., gt=0)
     length_mm: float = Field(..., gt=0)
     area_cm2: float = Field(..., gt=0)
-    layer_count: int = Field(default=2, ge=1, le=4)
+    layer_count: int = Field(default=1, ge=1, le=1)  # Strictly single-sided PCB
     thickness_mm: float = Field(default=1.6, gt=0)
-    solder_mask_color: str = Field(default="Green", max_length=50)
+    solder_mask_color: str = Field(default="Bare Copper CNC", max_length=50)
     quantity: int = Field(default=1, ge=1, le=5000)
-    unit_price_lkr: Decimal = Field(..., gt=0)
+    unit_price_lkr: Optional[Decimal] = None
     assigned_partner: Optional[str] = "Janitha"
     notes: Optional[str] = None
+
+
+class UpdateMillingRateRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    rate_per_cm2_lkr: Decimal = Field(..., gt=0, alias="milling_rate_per_cm2_lkr")
+
+
+class MillingRateResponse(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    rate_per_cm2_lkr: Decimal
+    milling_rate_per_cm2_lkr: Optional[Decimal] = None
+    manufacturing_mode: str = "Single-Sided CNC Copper-Clad Board Milling"
+    description: Optional[str] = None
+    updated_at: Optional[Any] = None
+    updated_by: Optional[str] = None
 
 
 class GeneratePCBSTLRequest(BaseModel):

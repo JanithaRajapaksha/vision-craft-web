@@ -10,6 +10,7 @@ from app.core.security import decode_access_token
 from app.modules.auth.models import User, UserRole
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
+oauth2_scheme_optional = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login", auto_error=False)
 
 
 async def get_current_user(
@@ -33,6 +34,24 @@ async def get_current_user(
         raise AuthenticationError("User account not found or has been disabled.")
 
     return user
+
+
+async def get_optional_user(
+    token: Annotated[str | None, Depends(oauth2_scheme_optional)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> User | None:
+    """Optionally extract user if valid token is provided, returns None for guest visitors."""
+    if not token:
+        return None
+    payload = decode_access_token(token)
+    if not payload:
+        return None
+    user_id = payload.get("sub")
+    if not user_id:
+        return None
+    query = select(User).where(User.id == user_id, User.is_active == True)
+    result = await db.execute(query)
+    return result.scalar_one_or_none()
 
 
 def require_roles(*allowed_roles: UserRole):

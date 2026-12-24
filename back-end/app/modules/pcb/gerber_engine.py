@@ -619,18 +619,16 @@ class GerberEngine:
         area_cm2 = round((width_mm * length_mm) / 100.0, 2)
         area_cm2 = max(1.0, area_cm2)
 
-        # Layer Count Detection
-        layer_count = 1
+        # Layer Count Detection & Single-Sided Enforcement
         if "top_copper" in files and "bottom_copper" in files:
-            layer_count = 2
-        elif "bottom_copper" in files:
-            layer_count = 2
+            raise ValueError("Double-sided PCB manufacturing is not supported. VisionCraft CNC milling only manufactures single-sided PCBs.")
+
+        layer_count = 1
 
         # Pricing Calculation based on Area:
         # Minimum prototype base charge = 500 LKR
-        # Total Price = max(500, Area_cm2 * Rate_per_cm2 * Layer_factor)
-        layer_factor = Decimal("1.0") if layer_count == 1 else Decimal("1.25")
-        calc_price = Decimal(str(area_cm2)) * rate_per_cm2_lkr * layer_factor
+        # Total Price = max(500, Area_cm2 * Rate_per_cm2)
+        calc_price = Decimal(str(area_cm2)) * rate_per_cm2_lkr
         minimum_order_lkr = Decimal("500.00")
         final_price_lkr = max(minimum_order_lkr, calc_price).quantize(Decimal("0.01"))
 
@@ -690,7 +688,7 @@ class GerberEngine:
             "bottom_pad_count": bottom_copper_data["pad_count"] if bottom_copper_data else 0,
             "rate_per_cm2_lkr": rate_per_cm2_lkr,
             "calculated_price_lkr": final_price_lkr,
-            "formula_applied": f"{area_cm2} cm² × {rate_per_cm2_lkr} LKR/cm² (Layer factor: {layer_factor}x)",
+            "formula_applied": f"{area_cm2} cm² × {rate_per_cm2_lkr} LKR/cm² (Single-Sided CNC Milling)",
             "identified_layers": {k: v[0] for k, v in files.items()},
             "drills": normalized_drills,
             "top_pads": normalized_top_pads,
@@ -705,8 +703,8 @@ class GerberEngine:
     @staticmethod
     def generate_sample_pcb_package() -> bytes:
         """
-        Generates an in-memory ZIP package containing standard 50x50mm 2-layer benchmark
-        Gerber files (.gm1 outline, .gtl top copper, .gbl bottom copper, .drl drills).
+        Generates an in-memory ZIP package containing standard 50x50mm single-sided benchmark
+        Gerber files (.gm1 outline, .gtl top copper, .drl drills).
         """
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
@@ -766,20 +764,6 @@ class GerberEngine:
                 top_content += f"X{20000 + j * 1800}Y40000D03*\n"
             top_content += "D12*\nX10000Y20000D02*\nX10000Y10000D01*\nX40000Y10000D01*\nM02*\n"
             z.writestr("Benchmark_PCB-F_Cu.gtl", top_content)
-
-            # 4. Bottom Copper (.gbl) - Ground plane & bottom routing
-            bot_content = (
-                "G04 Bottom Copper*\n"
-                "%FSLAX24Y24*%\n"
-                "%MOMM*%\n"
-                "%ADD10C,1.6000*%\n"
-                "%ADD12C,0.4000*%\n"
-                "D10*\n"
-            )
-            for i in range(10):
-                bot_content += f"X{10000 + i * 2540}Y20000D03*\n"
-            bot_content += "D12*\nX30000Y20000D02*\nX30000Y30000D01*\nM02*\n"
-            z.writestr("Benchmark_PCB-B_Cu.gbl", bot_content)
 
         return buf.getvalue()
 

@@ -1,8 +1,11 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { Sidebar } from "@/components/layout/sidebar";
 import { Header } from "@/components/layout/header";
+import { getStoredUser, getStoredToken, isFounder } from "@/lib/auth";
 import {
   Cpu,
   Zap,
@@ -22,6 +25,7 @@ import {
   Database,
   Terminal,
   Container,
+  ShieldAlert,
 } from "lucide-react";
 
 interface ServiceItem {
@@ -158,11 +162,27 @@ const MODULE_ICONS: Record<string, React.ElementType> = {
 };
 
 export default function SystemResourcesPage() {
+  const router = useRouter();
   const [currentPartner, setCurrentPartner] = useState("Janitha");
   const [telemetry, setTelemetry] = useState<SystemTelemetry | null>(null);
   const [loading, setLoading] = useState(true);
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [resetting, setResetting] = useState(false);
+  const [accessDenied, setAccessDenied] = useState(false);
+
+  useEffect(() => {
+    const user = getStoredUser();
+    const token = getStoredToken();
+    if (!token || !user) {
+      router.push("/login?redirect=/system");
+      return;
+    }
+    if (!isFounder(user)) {
+      setAccessDenied(true);
+      setLoading(false);
+      return;
+    }
+  }, [router]);
 
   const fetchTelemetry = async () => {
     try {
@@ -179,11 +199,12 @@ export default function SystemResourcesPage() {
   };
 
   useEffect(() => {
+    if (accessDenied) return;
     fetchTelemetry();
     if (!autoRefresh) return;
     const timer = setInterval(fetchTelemetry, 5000);
     return () => clearInterval(timer);
-  }, [autoRefresh]);
+  }, [autoRefresh, accessDenied]);
 
   const handleReset = async () => {
     if (!confirm("Reset CPU and RAM counters to baseline?")) return;
@@ -197,6 +218,36 @@ export default function SystemResourcesPage() {
       setResetting(false);
     }
   };
+
+  if (accessDenied) {
+    return (
+      <div className="min-h-screen bg-slate-900 flex items-center justify-center p-4">
+        <div className="max-w-md w-full bg-slate-800 border border-slate-700 rounded-xl p-8 text-center text-white shadow-2xl">
+          <div className="w-16 h-16 bg-red-500/20 text-red-400 rounded-full flex items-center justify-center mx-auto mb-4">
+            <ShieldAlert className="w-8 h-8" />
+          </div>
+          <h2 className="text-2xl font-bold mb-2">Access Restricted</h2>
+          <p className="text-slate-400 text-sm mb-6">
+            System Telemetry & Hardware Profiler is reserved exclusively for VisionCraft Co-Founders.
+          </p>
+          <div className="flex flex-col gap-3">
+            <Link
+              href="/portal"
+              className="w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-500 text-white font-medium rounded-lg text-sm transition"
+            >
+              Go to Customer Portal
+            </Link>
+            <Link
+              href="/"
+              className="w-full py-2.5 px-4 bg-slate-700 hover:bg-slate-600 text-slate-200 font-medium rounded-lg text-sm transition"
+            >
+              Return to Homepage
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex h-screen bg-slate-900 text-slate-100 overflow-hidden font-sans">

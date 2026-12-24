@@ -2,8 +2,13 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "VisionCraft OS – Business Management System",
-  description: "VisionCraft Centralized Operating System for FDM 3D Printing, PCB Fabrication, and Engineering Services",
+  title: "VisionCraft – 3D Printing & CNC PCB Fabrication",
+  description: "VisionCraft Centralized Operating System for FDM 3D Printing, CNC PCB Fabrication, and Engineering Services",
+  icons: {
+    icon: "/logo.jpg",
+    shortcut: "/logo.jpg",
+    apple: "/logo.jpg",
+  },
 };
 
 export default function RootLayout({

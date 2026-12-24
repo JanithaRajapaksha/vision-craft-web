@@ -18,6 +18,10 @@ import {
   Plus,
   RefreshCw,
   ShieldAlert,
+  Calendar,
+  ArrowRightLeft,
+  Send,
+  UserCheck,
 } from "lucide-react";
 
 interface FounderSummary {
@@ -59,17 +63,107 @@ interface JournalEntry {
   created_at: string;
 }
 
+interface FounderSettlementPosition {
+  founder_id: string;
+  user_id: string;
+  display_name: string;
+  ownership_percentage: string;
+  total_contributed_lkr: string;
+  personal_expenses_paid_lkr: string;
+  customer_payments_received_lkr?: string;
+  withdrawals_lkr: string;
+  reimbursements_received_lkr: string;
+  settlements_paid_lkr?: string;
+  settlements_received_lkr?: string;
+  amounts_owed_to_others_lkr?: string;
+  amounts_owed_by_others_lkr?: string;
+  total_net_invested_lkr: string;
+  fair_share_lkr: string;
+  net_balance_lkr: string;
+  current_net_position_lkr?: string;
+  status: "TO_RECEIVE" | "TO_PAY" | "SETTLED";
+  status_label: string;
+  amount_to_receive_lkr: string;
+  amount_to_pay_lkr: string;
+}
+
+interface SettlementTransfer {
+  from_founder_id: string;
+  from_founder_name: string;
+  to_founder_id: string;
+  to_founder_name: string;
+  amount_lkr: string;
+  description: string;
+}
+
+interface FounderSettlementRecord {
+  id: string;
+  settlement_number: string;
+  from_founder_id: string;
+  from_founder_name: string;
+  to_founder_id: string;
+  to_founder_name: string;
+  amount_lkr: string;
+  settlement_date: string;
+  description: string;
+  status: "PENDING" | "CONFIRMED";
+  confirmed_by_name?: string;
+  confirmed_at?: string;
+  created_at: string;
+}
+
+interface FounderFinancialOverview {
+  total_pool_invested_lkr?: string;
+  total_group_expenditure_lkr?: string;
+  fair_share_per_founder_lkr?: string;
+  per_founder_fair_share_lkr?: string;
+  positions: FounderSettlementPosition[];
+  simplified_settlement_transfers?: SettlementTransfer[];
+  transfers?: SettlementTransfer[];
+  settlements_history?: FounderSettlementRecord[];
+}
+
+interface IncomeExpenseBreakdown {
+  category: string;
+  amount_lkr: string;
+}
+
+interface IncomeExpensesSummary {
+  period: string;
+  start_date: string;
+  end_date: string;
+  total_income_lkr: string;
+  total_expenses_lkr: string;
+  net_amount_lkr: string;
+  income_breakdown: IncomeExpenseBreakdown[];
+  expense_breakdown: IncomeExpenseBreakdown[];
+}
+
 export default function DashboardPage() {
   const router = useRouter();
   const [currentPartner, setCurrentPartner] = useState("Janitha");
   const [isExpenseModalOpen, setIsExpenseModalOpen] = useState(false);
   const [founders, setFounders] = useState<FounderSummary[]>([]);
+  const [settlementOverview, setSettlementOverview] = useState<FounderFinancialOverview | null>(null);
+  const [mySettlement, setMySettlement] = useState<FounderSettlementPosition | null>(null);
   const [accounts, setAccounts] = useState<AccountItem[]>([]);
   const [journalEntries, setJournalEntries] = useState<JournalEntry[]>([]);
+  const [incomeExpenses, setIncomeExpenses] = useState<IncomeExpensesSummary | null>(null);
+  const [incomePeriod, setIncomePeriod] = useState<"daily" | "weekly" | "monthly" | "custom">("monthly");
+  const [customStart, setCustomStart] = useState<string>("");
+  const [customEnd, setCustomEnd] = useState<string>("");
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [accessDenied, setAccessDenied] = useState(false);
   const [feedbackMessage, setFeedbackMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
+
+  // Settlement Recording Modal State
+  const [isRecordSettlementModalOpen, setIsRecordSettlementModalOpen] = useState(false);
+  const [settlementFromId, setSettlementFromId] = useState<string>("");
+  const [settlementToId, setSettlementToId] = useState<string>("");
+  const [settlementAmount, setSettlementAmount] = useState<string>("");
+  const [settlementDescription, setSettlementDescription] = useState<string>("");
+  const [recordingSettlement, setRecordingSettlement] = useState(false);
 
   // Form State for Quick Expense
   const [expenseType, setExpenseType] = useState<"company" | "partner">("company");
@@ -106,6 +200,10 @@ export default function DashboardPage() {
       if (foundersRes.ok) {
         const fData = await foundersRes.json();
         setFounders(fData);
+        if (fData.length >= 2) {
+          setSettlementFromId(fData[0].id);
+          setSettlementToId(fData[1].id);
+        }
       }
 
       // 2. Fetch Accounts
@@ -121,10 +219,103 @@ export default function DashboardPage() {
         const jData = await journalRes.json();
         setJournalEntries(jData);
       }
+
+      // 4. Fetch Founder Financial Positions & Settlements Overview
+      const settlementsRes = await fetch("/api/v1/founders/settlements", { headers });
+      if (settlementsRes.ok) {
+        const sData: FounderFinancialOverview = await settlementsRes.json();
+        setSettlementOverview(sData);
+      }
+
+      // 5. Fetch Personal Settlement Position
+      const myRes = await fetch("/api/v1/founders/my-settlement", { headers });
+      if (myRes.ok) {
+        const myData: FounderSettlementPosition = await myRes.json();
+        setMySettlement(myData);
+      }
+
+      // 6. Fetch Periodic Income and Expenses
+      fetchIncomeExpenses(incomePeriod);
     } catch (err) {
       console.error("Failed to fetch dashboard data:", err);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const fetchIncomeExpenses = async (period: string, start?: string, end?: string) => {
+    try {
+      const token = getStoredToken();
+      let url = `/api/v1/accounting/income-expenses?period=${period}`;
+      if (period === "custom" && start && end) {
+        url += `&start_date=${start}&end_date=${end}`;
+      }
+      const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+      if (res.ok) {
+        setIncomeExpenses(await res.json());
+      }
+    } catch (err) {
+      console.error("Failed to fetch income expenses summary:", err);
+    }
+  };
+
+  const handlePeriodChange = (newPeriod: "daily" | "weekly" | "monthly" | "custom") => {
+    setIncomePeriod(newPeriod);
+    fetchIncomeExpenses(newPeriod, customStart, customEnd);
+  };
+
+  const handleConfirmSettlement = async (settlementId: string) => {
+    try {
+      const token = getStoredToken();
+      const res = await fetch(`/api/v1/founders/settlements/${settlementId}/confirm`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) throw new Error("Failed to confirm settlement");
+      setFeedbackMessage({ type: "success", text: "Settlement confirmed successfully!" });
+      fetchData();
+    } catch (err: any) {
+      setFeedbackMessage({ type: "error", text: err.message || "Could not confirm settlement." });
+    }
+  };
+
+  const handleRecordSettlementSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!settlementFromId || !settlementToId || !settlementAmount) return;
+    if (settlementFromId === settlementToId) {
+      alert("From and To founders must be different.");
+      return;
+    }
+    setRecordingSettlement(true);
+    try {
+      const token = getStoredToken();
+      const res = await fetch("/api/v1/founders/settlements", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          from_founder_id: settlementFromId,
+          to_founder_id: settlementToId,
+          amount_lkr: parseFloat(settlementAmount),
+          description: settlementDescription.trim() || "Founder-to-founder equalization settlement",
+          confirmed: true,
+        }),
+      });
+      if (!res.ok) {
+        const err = await res.json();
+        throw new Error(err.detail || "Failed to record settlement");
+      }
+      setIsRecordSettlementModalOpen(false);
+      setSettlementAmount("");
+      setSettlementDescription("");
+      setFeedbackMessage({ type: "success", text: "Settlement successfully recorded and confirmed!" });
+      fetchData();
+    } catch (err: any) {
+      alert("Error: " + err.message);
+    } finally {
+      setRecordingSettlement(false);
     }
   };
 
@@ -357,62 +548,414 @@ export default function DashboardPage() {
             </div>
           )}
 
-          {/* 4 Partners Hub: Janitha, Lalitha, Thakshila, Melanka */}
-          <div>
-            <div className="flex items-center justify-between mb-3">
-              <h2 className="text-sm font-bold uppercase tracking-wider text-slate-700 flex items-center space-x-2">
-                <DollarSign className="w-4 h-4 text-blue-600" />
-                <span>The 4 Co-Founders Financial Status</span>
-              </h2>
-              <span className="text-xs text-slate-500">
-                Equal Equity (25% each) • Starting Balance: 0.00 LKR
-              </span>
+          {/* ========================================================================= */}
+          {/* PERIODIC BUSINESS INCOME & EXPENSES SUMMARY (NO DOUBLE COUNTING) */}
+          {/* ========================================================================= */}
+          <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-100 pb-3">
+              <div>
+                <h2 className="text-sm font-bold uppercase tracking-wider text-slate-800 flex items-center space-x-2">
+                  <Calendar className="w-4 h-4 text-blue-600" />
+                  <span>Business Income & Expenses Summary</span>
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Realized customer collections and operating expenses for the selected period
+                </p>
+              </div>
+
+              {/* Period Selector Buttons */}
+              <div className="flex flex-wrap items-center gap-1.5 bg-slate-100 p-1 rounded-xl text-xs font-semibold">
+                {(["daily", "weekly", "monthly", "custom"] as const).map((p) => (
+                  <button
+                    key={p}
+                    type="button"
+                    onClick={() => handlePeriodChange(p)}
+                    className={`px-3 py-1 rounded-lg capitalize transition-all cursor-pointer ${
+                      incomePeriod === p
+                        ? "bg-white text-blue-700 shadow-xs font-bold"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    {p}
+                  </button>
+                ))}
+              </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              {founders.map((founder) => (
-                <div
-                  key={founder.id}
-                  className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm hover:border-slate-300 transition-all"
+            {/* Custom Date Range Inputs */}
+            {incomePeriod === "custom" && (
+              <div className="flex flex-wrap items-center gap-3 p-3 bg-slate-50 rounded-xl text-xs">
+                <div className="flex items-center space-x-1.5">
+                  <span className="text-slate-600 font-medium">Start:</span>
+                  <input
+                    type="date"
+                    value={customStart}
+                    onChange={(e) => setCustomStart(e.target.value)}
+                    className="px-2.5 py-1 border border-slate-300 rounded-md bg-white font-mono text-xs"
+                  />
+                </div>
+                <div className="flex items-center space-x-1.5">
+                  <span className="text-slate-600 font-medium">End:</span>
+                  <input
+                    type="date"
+                    value={customEnd}
+                    onChange={(e) => setCustomEnd(e.target.value)}
+                    className="px-2.5 py-1 border border-slate-300 rounded-md bg-white font-mono text-xs"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => fetchIncomeExpenses("custom", customStart, customEnd)}
+                  className="px-3 py-1 bg-blue-600 text-white rounded-md font-bold hover:bg-blue-500 transition cursor-pointer"
                 >
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-sm text-slate-900">
-                      {founder.display_name}
-                    </span>
-                    <span className="text-[10px] uppercase font-bold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-100">
-                      {founder.ownership_percentage}% Share
-                    </span>
-                  </div>
+                  Apply Filter
+                </button>
+              </div>
+            )}
 
-                  <div className="mt-4 space-y-2 text-xs">
-                    <div className="flex justify-between items-center text-slate-600">
-                      <span>Capital Account:</span>
-                      <span className="font-semibold text-slate-900">
-                        {formatLKR(founder.capital_balance)}
-                      </span>
-                    </div>
-                    <div className="flex justify-between items-center text-slate-600">
-                      <span>Drawings / Withdrawn:</span>
-                      <span className="font-medium text-slate-500">
-                        {formatLKR(founder.drawings_balance)}
-                      </span>
-                    </div>
-                    <div className="pt-2 border-t border-slate-100 flex justify-between items-center">
-                      <span className="text-slate-700 font-medium">Reimbursement Owed:</span>
-                      <span
-                        className={`font-bold ${
-                          parseFloat(founder.amount_due_reimbursement) > 0
-                            ? "text-amber-600"
-                            : "text-slate-500"
-                        }`}
-                      >
-                        {formatLKR(founder.amount_due_reimbursement)}
-                      </span>
-                    </div>
+            {/* Period Financial Metrics */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="p-4 rounded-xl bg-emerald-50/70 border border-emerald-200">
+                <span className="text-[11px] font-bold text-emerald-800 uppercase tracking-wider block">
+                  Total Customer Income
+                </span>
+                <span className="text-xl sm:text-2xl font-black font-mono text-emerald-950 block mt-1">
+                  {formatLKR(incomeExpenses?.total_income_lkr || "0.00")}
+                </span>
+                <span className="text-[10px] text-emerald-700 mt-1 block">
+                  Realized customer payment receipts (no double counting)
+                </span>
+              </div>
+
+              <div className="p-4 rounded-xl bg-rose-50/70 border border-rose-200">
+                <span className="text-[11px] font-bold text-rose-800 uppercase tracking-wider block">
+                  Total Operating Expenses
+                </span>
+                <span className="text-xl sm:text-2xl font-black font-mono text-rose-950 block mt-1">
+                  {formatLKR(incomeExpenses?.total_expenses_lkr || "0.00")}
+                </span>
+                <span className="text-[10px] text-rose-700 mt-1 block">
+                  Partner out-of-pocket expenses + direct expenses
+                </span>
+              </div>
+
+              <div className="p-4 rounded-xl bg-blue-50/70 border border-blue-200">
+                <span className="text-[11px] font-bold text-blue-800 uppercase tracking-wider block">
+                  Net Period Amount
+                </span>
+                <span className={`text-xl sm:text-2xl font-black font-mono block mt-1 ${
+                  parseFloat(incomeExpenses?.net_amount_lkr || "0") >= 0 ? "text-emerald-800" : "text-rose-800"
+                }`}>
+                  {formatLKR(incomeExpenses?.net_amount_lkr || "0.00")}
+                </span>
+                <span className="text-[10px] text-blue-700 mt-1 block">
+                  Net operating cash surplus / deficit
+                </span>
+              </div>
+            </div>
+
+            <p className="text-[11px] text-slate-500 italic">
+              * Note: Founder-to-founder equalization settlements are transfers between founders, not business income or expenses.
+            </p>
+          </div>
+
+          {/* ========================================================================= */}
+          {/* PERSONAL FINANCIAL POSITION FOR CURRENT FOUNDER */}
+          {/* ========================================================================= */}
+          {mySettlement && (
+            <div className={`rounded-2xl p-5 border shadow-sm transition-all ${
+              mySettlement.status === "TO_RECEIVE"
+                ? "bg-gradient-to-br from-emerald-500/10 via-emerald-500/5 to-transparent border-emerald-500/30 text-emerald-950"
+                : mySettlement.status === "TO_PAY"
+                ? "bg-gradient-to-br from-amber-500/10 via-amber-500/5 to-transparent border-amber-500/30 text-amber-950"
+                : "bg-slate-100 border-slate-300 text-slate-800"
+            }`}>
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <div className="flex items-center space-x-3">
+                  <div className={`p-2.5 rounded-xl text-white ${
+                    mySettlement.status === "TO_RECEIVE"
+                      ? "bg-emerald-600 shadow-md shadow-emerald-600/30"
+                      : mySettlement.status === "TO_PAY"
+                      ? "bg-amber-600 shadow-md shadow-amber-600/30"
+                      : "bg-slate-600"
+                  }`}>
+                    <DollarSign className="w-6 h-6" />
+                  </div>
+                  <div>
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
+                      Your Personal Financial Standing ({mySettlement.display_name})
+                    </span>
+                    <h3 className="text-xl sm:text-2xl font-black tracking-tight">
+                      {mySettlement.status === "TO_RECEIVE" && (
+                        <span className="text-emerald-700">To receive {formatLKR(mySettlement.amount_to_receive_lkr)}</span>
+                      )}
+                      {mySettlement.status === "TO_PAY" && (
+                        <span className="text-amber-700">To pay {formatLKR(mySettlement.amount_to_pay_lkr)}</span>
+                      )}
+                      {mySettlement.status === "SETTLED" && (
+                        <span className="text-slate-700">Settled Up (0.00 LKR)</span>
+                      )}
+                    </h3>
                   </div>
                 </div>
-              ))}
+
+                <div className="text-xs font-medium text-slate-600 bg-white/80 backdrop-blur-xs px-3.5 py-2 rounded-xl border border-slate-200">
+                  <span>Equal Equity Share: <strong>{mySettlement.ownership_percentage}%</strong></span>
+                  <span className="mx-2">•</span>
+                  <span>Target 25% Fair Share: <strong>{formatLKR(mySettlement.fair_share_lkr)}</strong></span>
+                </div>
+              </div>
+
+              {/* Personal Breakdown Metrics */}
+              <div className="mt-4 grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2.5 text-xs">
+                <div className="bg-white/90 p-3 rounded-xl border border-slate-200 shadow-2xs">
+                  <span className="text-[10px] text-slate-500 block font-medium">Contributed Capital</span>
+                  <span className="font-bold text-slate-900 font-mono text-xs">
+                    {formatLKR(mySettlement.total_contributed_lkr)}
+                  </span>
+                </div>
+                <div className="bg-white/90 p-3 rounded-xl border border-slate-200 shadow-2xs">
+                  <span className="text-[10px] text-slate-500 block font-medium">Expenses Paid</span>
+                  <span className="font-bold text-slate-900 font-mono text-xs">
+                    {formatLKR(mySettlement.personal_expenses_paid_lkr)}
+                  </span>
+                </div>
+                <div className="bg-white/90 p-3 rounded-xl border border-slate-200 shadow-2xs">
+                  <span className="text-[10px] text-slate-500 block font-medium">Customer Funds Held</span>
+                  <span className="font-bold text-blue-900 font-mono text-xs">
+                    {formatLKR(mySettlement.customer_payments_received_lkr || "0.00")}
+                  </span>
+                </div>
+                <div className="bg-white/90 p-3 rounded-xl border border-slate-200 shadow-2xs">
+                  <span className="text-[10px] text-slate-500 block font-medium">Drawings</span>
+                  <span className="font-bold text-slate-600 font-mono text-xs">
+                    {formatLKR(mySettlement.withdrawals_lkr)}
+                  </span>
+                </div>
+                <div className="bg-white/90 p-3 rounded-xl border border-slate-200 shadow-2xs">
+                  <span className="text-[10px] text-slate-500 block font-medium">Settlements Paid</span>
+                  <span className="font-bold text-emerald-700 font-mono text-xs">
+                    {formatLKR(mySettlement.settlements_paid_lkr || "0.00")}
+                  </span>
+                </div>
+                <div className="bg-white/90 p-3 rounded-xl border border-slate-200 shadow-2xs">
+                  <span className="text-[10px] text-slate-500 block font-medium">Current Net Position</span>
+                  <span className={`font-black font-mono text-xs ${
+                    parseFloat(mySettlement.current_net_position_lkr || mySettlement.net_balance_lkr) >= 0 ? "text-emerald-700" : "text-amber-700"
+                  }`}>
+                    {parseFloat(mySettlement.current_net_position_lkr || mySettlement.net_balance_lkr) >= 0 ? "+" : ""}
+                    {formatLKR(mySettlement.current_net_position_lkr || mySettlement.net_balance_lkr)}
+                  </span>
+                </div>
+              </div>
             </div>
+          )}
+
+          {/* ========================================================================= */}
+          {/* THE 4 CO-FOUNDERS FINANCIAL POSITIONS & SETTLEMENTS */}
+          {/* ========================================================================= */}
+          <div id="settlements" className="space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-bold uppercase tracking-wider text-slate-800 flex items-center space-x-2">
+                  <DollarSign className="w-4 h-4 text-blue-600" />
+                  <span>Co-Founder Financial Positions & Mutual Settlements</span>
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Equal Equity (25% each) • Clear breakdown of contributions, expenses, and inter-founder balances
+                </p>
+              </div>
+
+              <div className="flex items-center space-x-2">
+                <button
+                  type="button"
+                  onClick={() => setIsRecordSettlementModalOpen(true)}
+                  className="flex items-center space-x-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-bold shadow-xs cursor-pointer"
+                >
+                  <ArrowRightLeft className="w-3.5 h-3.5" />
+                  <span>Record Founder Settlement</span>
+                </button>
+              </div>
+            </div>
+
+            {/* 4 Founder Financial Cards */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              {(settlementOverview?.positions || []).map((pos) => {
+                const isToReceive = pos.status === "TO_RECEIVE";
+                const isToPay = pos.status === "TO_PAY";
+
+                return (
+                  <div
+                    key={pos.founder_id}
+                    className="bg-white p-4 rounded-xl border border-slate-200 shadow-sm hover:border-slate-300 transition-all flex flex-col justify-between"
+                  >
+                    <div>
+                      {/* Founder Header */}
+                      <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+                        <span className="font-bold text-sm text-slate-900">
+                          {pos.display_name}
+                        </span>
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200">
+                          {pos.ownership_percentage}% Equity
+                        </span>
+                      </div>
+
+                      {/* Status Indicator */}
+                      <div className="my-3">
+                        {isToReceive && (
+                          <div className="px-2.5 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold flex items-center justify-between">
+                            <span>To receive</span>
+                            <span className="font-mono text-sm">{formatLKR(pos.amount_to_receive_lkr)}</span>
+                          </div>
+                        )}
+                        {isToPay && (
+                          <div className="px-2.5 py-2 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold flex items-center justify-between">
+                            <span>To pay</span>
+                            <span className="font-mono text-sm">{formatLKR(pos.amount_to_pay_lkr)}</span>
+                          </div>
+                        )}
+                        {!isToReceive && !isToPay && (
+                          <div className="px-2.5 py-2 rounded-lg bg-slate-50 border border-slate-200 text-slate-600 text-xs font-bold text-center">
+                            Settled Up (0.00 LKR)
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Detailed Line Items */}
+                      <div className="space-y-1.5 text-xs text-slate-600 pt-1">
+                        <div className="flex justify-between items-center">
+                          <span>Contributions:</span>
+                          <span className="font-medium text-slate-800 font-mono">
+                            {formatLKR(pos.total_contributed_lkr)}
+                          </span>
+                        </div>
+                        <div className="flex justify-between items-center">
+                          <span>Expenses Paid:</span>
+                          <span className="font-medium text-slate-800 font-mono">
+                            {formatLKR(pos.personal_expenses_paid_lkr)}
+                          </span>
+                        </div>
+                        <div className="flex justify-between items-center text-slate-600">
+                          <span>Customer Cash Held:</span>
+                          <span className="font-mono font-medium text-blue-900">
+                            {formatLKR(pos.customer_payments_received_lkr || "0.00")}
+                          </span>
+                        </div>
+                        <div className="flex justify-between items-center text-slate-500">
+                          <span>Withdrawals:</span>
+                          <span className="font-mono">
+                            {formatLKR(pos.withdrawals_lkr)}
+                          </span>
+                        </div>
+                        <div className="flex justify-between items-center text-slate-500">
+                          <span>25% Target Share:</span>
+                          <span className="font-mono">
+                            {formatLKR(pos.fair_share_lkr)}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Net Position Footer */}
+                    <div className="mt-4 pt-2.5 border-t border-slate-100 flex justify-between items-center text-xs">
+                      <span className="font-semibold text-slate-700">Net Position:</span>
+                      <span className={`font-mono font-bold ${
+                        parseFloat(pos.current_net_position_lkr || pos.net_balance_lkr) >= 0 ? "text-emerald-700" : "text-amber-700"
+                      }`}>
+                        {parseFloat(pos.current_net_position_lkr || pos.net_balance_lkr) >= 0 ? "+" : ""}
+                        {formatLKR(pos.current_net_position_lkr || pos.net_balance_lkr)}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Direct Inter-Founder Settlement Transfers */}
+            {(() => {
+              const transfers = settlementOverview?.transfers || settlementOverview?.simplified_settlement_transfers || [];
+              if (transfers.length === 0) return null;
+
+              return (
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-4">
+                  <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider mb-2 flex items-center space-x-1.5">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-blue-600" />
+                    <span>How to Settle Up (Direct Transfers)</span>
+                  </h4>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                    {transfers.map((tx, idx) => (
+                      <div
+                        key={idx}
+                        className="p-3 bg-white rounded-lg border border-slate-200 shadow-2xs flex items-center justify-between text-xs"
+                      >
+                        <div>
+                          <span className="font-bold text-slate-900 block">
+                            {tx.from_founder_name} <span className="text-slate-400 font-normal">pays</span> {tx.to_founder_name}
+                          </span>
+                          <span className="text-[10px] text-slate-500">
+                            To balance 25% fair share
+                          </span>
+                        </div>
+                        <span className="font-mono font-extrabold text-blue-900 bg-blue-50 px-2 py-1 rounded border border-blue-200">
+                          {formatLKR(tx.amount_lkr)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
+
+            {/* Inter-Founder Settlements History */}
+            {settlementOverview?.settlements_history && settlementOverview.settlements_history.length > 0 && (
+              <div className="bg-white border border-slate-200 rounded-xl p-4">
+                <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider mb-2">
+                  Recent Inter-Founder Settlements
+                </h4>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50 text-slate-500 text-[10px] uppercase font-bold border-b border-slate-100">
+                      <tr>
+                        <th className="py-2 px-3">Ref #</th>
+                        <th className="py-2 px-3">From</th>
+                        <th className="py-2 px-3">To</th>
+                        <th className="py-2 px-3 text-right">Amount</th>
+                        <th className="py-2 px-3">Date</th>
+                        <th className="py-2 px-3">Description</th>
+                        <th className="py-2 px-3 text-center">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {settlementOverview.settlements_history.slice(0, 10).map((sh) => (
+                        <tr key={sh.id}>
+                          <td className="py-2 px-3 font-mono font-semibold text-slate-900">{sh.settlement_number}</td>
+                          <td className="py-2 px-3">{sh.from_founder_name}</td>
+                          <td className="py-2 px-3">{sh.to_founder_name}</td>
+                          <td className="py-2 px-3 text-right font-mono font-bold text-slate-900">{formatLKR(sh.amount_lkr)}</td>
+                          <td className="py-2 px-3 text-slate-500">{new Date(sh.settlement_date).toLocaleDateString()}</td>
+                          <td className="py-2 px-3 text-slate-600 truncate max-w-xs">{sh.description}</td>
+                          <td className="py-2 px-3 text-center">
+                            {sh.status === "CONFIRMED" ? (
+                              <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                Confirmed
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => handleConfirmSettlement(sh.id)}
+                                className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200 hover:bg-amber-100 cursor-pointer"
+                              >
+                                Confirm Settlement
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Core Operational Financial Metrics */}
@@ -426,7 +969,7 @@ export default function DashboardPage() {
                 {formatLKR(totalLiquidCash)}
               </div>
               <div className="text-[11px] text-slate-500 mt-1">
-                Commercial Bank 1011 & Petty Cash 1010
+                Company Operating Account 1011 & Cash 1010
               </div>
             </div>
 
@@ -687,7 +1230,7 @@ export default function DashboardPage() {
                     onChange={(e) => setSelectedPaymentAccount(e.target.value)}
                     className="w-full border border-slate-300 rounded-md p-2 bg-white text-slate-800"
                   >
-                    <option value="1011">1011 - Commercial Bank Operating Account</option>
+                    <option value="1011">1011 - Company Operating Account</option>
                     <option value="1010">1010 - Petty Cash on Hand</option>
                   </select>
                 </div>
@@ -721,6 +1264,117 @@ export default function DashboardPage() {
                   className="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-500 font-semibold shadow-sm disabled:opacity-50"
                 >
                   {submitting ? "Posting to Ledger..." : "Post to Ledger"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Record Founder Settlement Modal */}
+      {isRecordSettlementModalOpen && (
+        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl max-w-md w-full shadow-2xl border border-slate-200 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+            <div className="p-4 bg-slate-900 text-white flex items-center justify-between">
+              <div>
+                <h3 className="font-bold text-sm">Record Inter-Founder Settlement</h3>
+                <p className="text-[11px] text-slate-300">
+                  Transfers funds between founders to balance 25% fair equity share
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsRecordSettlementModalOpen(false)}
+                className="text-slate-400 hover:text-white"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleRecordSettlementSubmit} className="p-5 space-y-4 text-xs">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    From Founder (Payer)
+                  </label>
+                  <select
+                    value={settlementFromId}
+                    onChange={(e) => setSettlementFromId(e.target.value)}
+                    className="w-full border border-slate-300 rounded-md p-2 bg-white text-slate-800"
+                  >
+                    {founders.map((f) => (
+                      <option key={f.id} value={f.id}>
+                        {f.display_name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    To Founder (Receiver)
+                  </label>
+                  <select
+                    value={settlementToId}
+                    onChange={(e) => setSettlementToId(e.target.value)}
+                    className="w-full border border-slate-300 rounded-md p-2 bg-white text-slate-800"
+                  >
+                    {founders.map((f) => (
+                      <option key={f.id} value={f.id}>
+                        {f.display_name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Settlement Amount (LKR)
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  required
+                  min="0.01"
+                  placeholder="e.g. 5000.00"
+                  value={settlementAmount}
+                  onChange={(e) => setSettlementAmount(e.target.value)}
+                  className="w-full border border-slate-300 rounded-md p-2 font-mono text-slate-800"
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Description / Reference Note
+                </label>
+                <input
+                  type="text"
+                  placeholder="e.g. Equalization payment for batch filament purchase"
+                  value={settlementDescription}
+                  onChange={(e) => setSettlementDescription(e.target.value)}
+                  className="w-full border border-slate-300 rounded-md p-2 text-slate-800"
+                />
+              </div>
+
+              <div className="p-3 bg-blue-50 rounded-lg border border-blue-200 text-[11px] text-blue-900">
+                Settlements recorded here immediately update both founders' net balances and are recorded as inter-founder transfers, not corporate revenue or expenses.
+              </div>
+
+              <div className="pt-2 flex justify-end space-x-2">
+                <button
+                  type="button"
+                  onClick={() => setIsRecordSettlementModalOpen(false)}
+                  className="px-3 py-2 border border-slate-300 rounded-md text-slate-600 hover:bg-slate-50 font-medium"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={recordingSettlement}
+                  className="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-500 font-semibold shadow-sm disabled:opacity-50"
+                >
+                  {recordingSettlement ? "Recording..." : "Confirm & Save Settlement"}
                 </button>
               </div>
             </form>

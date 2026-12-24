@@ -1,10 +1,13 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { useRouter } from "next/navigation";
 import Link from "next/link";
+import Image from "next/image";
 import { Sidebar } from "@/components/layout/sidebar";
 import { Header } from "@/components/layout/header";
 import { formatLKR } from "@/lib/utils";
+import { getStoredUser, getStoredToken, isFounder, AuthUser } from "@/lib/auth";
 import {
   ShoppingBag,
   Clock,
@@ -21,6 +24,12 @@ import {
   Check,
   X,
   CreditCard,
+  FileText,
+  Receipt,
+  Printer,
+  ShieldAlert,
+  ArrowRight,
+  Edit,
 } from "lucide-react";
 
 interface OrderItem {
@@ -41,6 +50,7 @@ interface OrderItem {
 interface Order {
   id: string;
   order_number: string;
+  order_type?: string;
   quotation_id?: string;
   client_id?: string;
   customer_name: string;
@@ -53,119 +63,157 @@ interface Order {
   payment_collected_by?: string;
   paid_at?: string;
   total_amount_lkr: string;
+  estimated_amount_lkr?: string;
+  final_amount_lkr?: string;
+  price_revision_notes?: string;
+  price_revisions?: any[];
+  technical_details?: any;
+  approved_by_partner?: string;
+  invoice_id?: string;
+  invoice?: Invoice;
   notes?: string;
   assigned_partner: string;
   created_at: string;
   items: OrderItem[];
 }
 
+interface QuotationItem {
+  id: string;
+  title: string;
+  material: string;
+  quantity: number;
+  unit_price_lkr: string;
+  total_price_lkr: string;
+}
+
+interface Invoice {
+  id: string;
+  invoice_number: string;
+  quotation_id: string;
+  customer_name: string;
+  customer_phone?: string;
+  customer_email?: string;
+  subtotal_lkr: string;
+  discount_lkr: string;
+  total_amount_lkr: string;
+  status: string;
+  issue_date: string;
+  due_date: string;
+  notes?: string;
+  created_by_partner: string;
+  created_at: string;
+}
+
+interface Quotation {
+  id: string;
+  quotation_number: string;
+  customer_name: string;
+  customer_phone?: string;
+  customer_email?: string;
+  status: string;
+  subtotal_lkr: string;
+  total_amount_lkr: string;
+  estimated_amount_lkr: string;
+  final_amount_lkr?: string;
+  price_revision_notes?: string;
+  estimate_notice: string;
+  valid_until: string;
+  notes?: string;
+  created_by_partner: string;
+  created_at: string;
+  items: QuotationItem[];
+  invoice?: Invoice;
+}
+
 const PARTNERS = ["Janitha", "Melanka", "Lalitha", "Thakshila"];
 
-const STATUS_CONFIG: Record<
-  string,
-  { label: string; badge: string; icon: any }
-> = {
-  QUEUED: {
-    label: "Queued to Print",
-    badge: "bg-amber-50 text-amber-800 border-amber-200",
-    icon: Clock,
-  },
-  COMPLETED: {
-    label: "Done Printing",
-    badge: "bg-emerald-50 text-emerald-800 border-emerald-200",
-    icon: CheckCircle2,
-  },
-  DELIVERED: {
-    label: "Delivered to Client",
-    badge: "bg-slate-100 text-slate-700 border-slate-300",
-    icon: Truck,
-  },
-  CANCELLED: {
-    label: "Cancelled",
-    badge: "bg-rose-50 text-rose-800 border-rose-200",
-    icon: AlertCircle,
-  },
-};
-
 export default function OrdersPage() {
+  const router = useRouter();
   const [currentPartner, setCurrentPartner] = useState("Janitha");
+  const [mainTab, setMainTab] = useState<"orders" | "quotations" | "invoices">("orders");
+  const [accessDenied, setAccessDenied] = useState(false);
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
+
+  // Orders State
   const [orders, setOrders] = useState<Order[]>([]);
+  const [quotations, setQuotations] = useState<Quotation[]>([]);
+  const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [loading, setLoading] = useState(true);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [filterStatus, setFilterStatus] = useState<string>("ALL");
   const [filterPayment, setFilterPayment] = useState<string>("ALL");
   const [searchQuery, setSearchQuery] = useState("");
 
   // Payment Collection Modal State
   const [paymentModalOrder, setPaymentModalOrder] = useState<Order | null>(null);
+  const [paymentAmount, setPaymentAmount] = useState<string>("");
   const [selectedCollector, setSelectedCollector] = useState<string>("Janitha");
-  const [selectedMethod, setSelectedMethod] = useState<string>("Commercial Bank Transfer");
+  const [selectedMethod, setSelectedMethod] = useState<string>("Bank Transfer");
 
-  // Authenticate helper with automatic recovery from stale/switched tokens
-  const getAuthToken = async (forceRefresh: boolean = false): Promise<string> => {
-    let token = typeof window !== "undefined" && !forceRefresh ? localStorage.getItem("token") : null;
-    if (!token) {
-      try {
-        const loginRes = await fetch("/api/v1/auth/login", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ email: "janitha@visioncraft.lk", password: "Password123!" }),
-        });
-        if (loginRes.ok) {
-          const data = await loginRes.json();
-          token = data.access_token as string;
-          if (typeof window !== "undefined") {
-            localStorage.setItem("token", token);
-          }
-        }
-      } catch (err) {
-        console.warn("Auth fetch failed:", err);
-      }
+  // Order Technical Review Modal State
+  const [selectedReviewOrder, setSelectedReviewOrder] = useState<Order | null>(null);
+  const [orderRevisedAmount, setOrderRevisedAmount] = useState<string>("");
+  const [orderRevisionNotes, setOrderRevisionNotes] = useState<string>("");
+  const [orderRevisionSubmitting, setOrderRevisionSubmitting] = useState(false);
+
+  // Price Revision Modal State (Quotations)
+  const [revisionQuote, setRevisionQuote] = useState<Quotation | null>(null);
+  const [revisedAmount, setRevisedAmount] = useState("");
+  const [revisionNotes, setRevisionNotes] = useState("");
+  const [revisionSubmitting, setRevisionSubmitting] = useState(false);
+
+  // Invoice Inspection Modal
+  const [viewInvoice, setViewInvoice] = useState<Invoice | null>(null);
+
+  useEffect(() => {
+    const user = getStoredUser();
+    const token = getStoredToken();
+
+    if (!token || !user) {
+      router.push("/login?redirect=/orders");
+      return;
     }
-    return token || "";
-  };
 
-  // Fetch Orders
-  const fetchOrders = async () => {
+    if (!isFounder(user)) {
+      setAccessDenied(true);
+      setLoading(false);
+      return;
+    }
+
+    setCurrentUser(user);
+    fetchAllData();
+  }, [router]);
+
+  const fetchAllData = async () => {
     setLoading(true);
-    setErrorMessage(null);
+    const token = getStoredToken();
+    const headers = { Authorization: `Bearer ${token}` };
+
     try {
-      let token = await getAuthToken();
-      let res = await fetch("/api/v1/commercial/orders?limit=100", {
-        headers: { Authorization: `Bearer ${token}` },
-      });
+      // 1. Orders
+      const ordRes = await fetch("/api/v1/commercial/orders?limit=100", { headers });
+      if (ordRes.ok) setOrders(await ordRes.json());
 
-      if (res.status === 401) {
-        token = await getAuthToken(true);
-        res = await fetch("/api/v1/commercial/orders?limit=100", {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-      }
+      // 2. Quotations
+      const quoRes = await fetch("/api/v1/commercial/quotations?limit=100", { headers });
+      if (quoRes.ok) setQuotations(await quoRes.json());
 
-      if (!res.ok) {
-        throw new Error("Failed to load orders from database.");
-      }
-
-      const data: Order[] = await res.json();
-      setOrders(data);
-    } catch (err: any) {
-      setErrorMessage(err.message || "Could not retrieve production orders.");
+      // 3. Invoices
+      const invRes = await fetch("/api/v1/commercial/invoices?limit=100", { headers });
+      if (invRes.ok) setInvoices(await invRes.json());
+    } catch (err) {
+      console.error("Failed to load commercial data:", err);
     } finally {
       setLoading(false);
     }
   };
 
-  useEffect(() => {
-    fetchOrders();
-  }, []);
-
-  // Update Production Status (Directly from QUEUED -> COMPLETED -> DELIVERED)
+  // Update Production Status
   const handleUpdateStatus = async (orderId: string, newStatus: string) => {
     setUpdatingId(orderId);
     try {
-      let token = await getAuthToken();
-      let res = await fetch(`/api/v1/commercial/orders/${orderId}/status`, {
+      const token = getStoredToken();
+      const res = await fetch(`/api/v1/commercial/orders/${orderId}/status`, {
         method: "PATCH",
         headers: {
           "Content-Type": "application/json",
@@ -173,23 +221,7 @@ export default function OrdersPage() {
         },
         body: JSON.stringify({ status: newStatus }),
       });
-
-      if (res.status === 401) {
-        token = await getAuthToken(true);
-        res = await fetch(`/api/v1/commercial/orders/${orderId}/status`, {
-          method: "PATCH",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({ status: newStatus }),
-        });
-      }
-
-      if (!res.ok) {
-        throw new Error("Failed to update status.");
-      }
-
+      if (!res.ok) throw new Error("Failed to update status.");
       const updated: Order = await res.json();
       setOrders((prev) => prev.map((o) => (o.id === orderId ? updated : o)));
     } catch (err: any) {
@@ -199,99 +231,196 @@ export default function OrdersPage() {
     }
   };
 
-  // Submit Payment Collection
+  // Submit Payment Collection (Supports Partial & Full Payments)
   const handleSubmitPayment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!paymentModalOrder) return;
     setUpdatingId(paymentModalOrder.id);
     try {
-      let token = await getAuthToken();
-      let res = await fetch(`/api/v1/commercial/orders/${paymentModalOrder.id}/payment`, {
+      const token = getStoredToken();
+      const entered = parseFloat(paymentAmount) || 0;
+      const prevPaid = parseFloat(paymentModalOrder.paid_amount_lkr || "0");
+      const totalPaid = prevPaid + entered;
+      const totalOrder = parseFloat(paymentModalOrder.total_amount_lkr);
+      const isFullyPaid = totalPaid >= totalOrder;
+
+      const res = await fetch(`/api/v1/commercial/orders/${paymentModalOrder.id}/payment`, {
         method: "PATCH",
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
-          payment_status: "PAID",
+          payment_status: isFullyPaid ? "PAID" : "PARTIALLY_PAID",
+          paid_amount_lkr: totalPaid,
           payment_method: selectedMethod,
           payment_collected_by: selectedCollector,
         }),
       });
-
-      if (res.status === 401) {
-        token = await getAuthToken(true);
-        res = await fetch(`/api/v1/commercial/orders/${paymentModalOrder.id}/payment`, {
-          method: "PATCH",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({
-            payment_status: "PAID",
-            payment_method: selectedMethod,
-            payment_collected_by: selectedCollector,
-          }),
-        });
-      }
-
       if (!res.ok) {
-        throw new Error("Failed to update payment.");
+        const err = await res.json();
+        throw new Error(err.detail || "Failed to record payment.");
       }
-
       const updated: Order = await res.json();
       setOrders((prev) => prev.map((o) => (o.id === paymentModalOrder.id ? updated : o)));
       setPaymentModalOrder(null);
+      fetchAllData();
     } catch (err: any) {
-      alert(err.message || "Could not record payment.");
+      alert(err.message || "Failed to record payment.");
     } finally {
       setUpdatingId(null);
     }
   };
 
-  // Revert Payment back to UNPAID
-  const handleRevertPayment = async (orderId: string) => {
-    if (!confirm("Are you sure you want to mark this order as Unpaid?")) return;
-    setUpdatingId(orderId);
+  const handleOpenOrderReview = (order: Order) => {
+    setSelectedReviewOrder(order);
+    setOrderRevisedAmount(order.final_amount_lkr || order.total_amount_lkr);
+    setOrderRevisionNotes(order.price_revision_notes || "");
+  };
+
+  const handleReviseOrderPrice = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedReviewOrder) return;
+    setOrderRevisionSubmitting(true);
     try {
-      let token = await getAuthToken();
-      let res = await fetch(`/api/v1/commercial/orders/${orderId}/payment`, {
+      const token = getStoredToken();
+      const res = await fetch(`/api/v1/commercial/orders/${selectedReviewOrder.id}/revise-price`, {
         method: "PATCH",
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
-          payment_status: "UNPAID",
+          final_amount_lkr: parseFloat(orderRevisedAmount),
+          price_revision_notes: orderRevisionNotes.trim() || undefined,
         }),
       });
+      if (!res.ok) {
+        const err = await res.json();
+        throw new Error(err.detail || "Failed to revise order price");
+      }
+      const updated: Order = await res.json();
+      setSelectedReviewOrder(updated);
+      setOrders((prev) => prev.map((o) => (o.id === updated.id ? updated : o)));
+      alert("Order price revised! The revised amount must be approved by the customer before invoicing.");
+    } catch (err: any) {
+      alert("Error: " + err.message);
+    } finally {
+      setOrderRevisionSubmitting(false);
+    }
+  };
 
-      if (res.status === 401) {
-        token = await getAuthToken(true);
-        res = await fetch(`/api/v1/commercial/orders/${orderId}/payment`, {
-          method: "PATCH",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({
-            payment_status: "UNPAID",
-          }),
+  const handleGenerateOrderInvoice = async (orderId: string) => {
+    if (!confirm("Issue official final invoice for this order?")) return;
+    try {
+      const token = getStoredToken();
+      const res = await fetch(`/api/v1/commercial/orders/${orderId}/generate-invoice`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) {
+        const err = await res.json();
+        throw new Error(err.detail || "Failed to issue invoice");
+      }
+      const invData: Invoice = await res.json();
+      alert(`Official invoice ${invData.invoice_number} generated successfully!`);
+      fetchAllData();
+      if (selectedReviewOrder && selectedReviewOrder.id === orderId) {
+        setSelectedReviewOrder({
+          ...selectedReviewOrder,
+          invoice_id: invData.id,
+          invoice: invData,
         });
       }
-
-      if (!res.ok) {
-        throw new Error("Failed to revert payment.");
-      }
-
-      const updated: Order = await res.json();
-      setOrders((prev) => prev.map((o) => (o.id === orderId ? updated : o)));
     } catch (err: any) {
-      alert(err.message || "Could not revert payment.");
+      alert("Invoice Error: " + err.message);
+    }
+  };
+
+  // Submit Price Revision
+  const handleRevisePriceSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!revisionQuote) return;
+    setRevisionSubmitting(true);
+    try {
+      const token = getStoredToken();
+      const res = await fetch(`/api/v1/commercial/quotations/${revisionQuote.id}/revise-price`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          final_amount_lkr: parseFloat(revisedAmount),
+          price_revision_notes: revisionNotes.trim() || undefined,
+        }),
+      });
+      if (!res.ok) throw new Error("Failed to revise quotation price.");
+      const updatedQuote: Quotation = await res.json();
+      setQuotations((prev) => prev.map((q) => (q.id === revisionQuote.id ? updatedQuote : q)));
+      setRevisionQuote(null);
+    } catch (err: any) {
+      alert(err.message || "Could not revise price.");
+    } finally {
+      setRevisionSubmitting(false);
+    }
+  };
+
+  // Generate Official Invoice from Confirmed Quote
+  const handleGenerateInvoice = async (quotationId: string) => {
+    if (!confirm("Issue official final invoice for this agreed quotation?")) return;
+    setUpdatingId(quotationId);
+    try {
+      const token = getStoredToken();
+      const res = await fetch(`/api/v1/commercial/quotations/${quotationId}/generate-invoice`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ due_days: 14 }),
+      });
+      if (!res.ok) throw new Error("Failed to generate official invoice.");
+      const inv: Invoice = await res.json();
+      setInvoices((prev) => [inv, ...prev]);
+      await fetchAllData();
+      setViewInvoice(inv);
+    } catch (err: any) {
+      alert(err.message || "Invoice generation failed.");
     } finally {
       setUpdatingId(null);
     }
   };
+
+  if (accessDenied) {
+    return (
+      <div className="min-h-screen bg-slate-900 flex items-center justify-center p-4">
+        <div className="max-w-md w-full bg-slate-800 border border-slate-700 rounded-xl p-8 text-center text-white shadow-2xl">
+          <div className="w-16 h-16 bg-red-500/20 text-red-400 rounded-full flex items-center justify-center mx-auto mb-4">
+            <ShieldAlert className="w-8 h-8" />
+          </div>
+          <h2 className="text-2xl font-bold mb-2">Access Restricted</h2>
+          <p className="text-slate-400 text-sm mb-6">
+            Production Orders & Commercial Management is reserved exclusively for VisionCraft Co-Founders.
+          </p>
+          <div className="flex flex-col gap-3">
+            <Link
+              href="/portal"
+              className="w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-500 text-white font-medium rounded-lg text-sm transition"
+            >
+              Go to Customer Portal
+            </Link>
+            <Link
+              href="/"
+              className="w-full py-2.5 px-4 bg-slate-700 hover:bg-slate-600 text-slate-200 font-medium rounded-lg text-sm transition"
+            >
+              Return to Homepage
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   // Filtered orders
   const filteredOrders = orders.filter((o) => {
@@ -300,36 +429,15 @@ export default function OrdersPage() {
       filterPayment === "ALL" ||
       (filterPayment === "PAID" && o.payment_status === "PAID") ||
       (filterPayment === "UNPAID" && o.payment_status !== "PAID");
-
     const matchesSearch =
       searchQuery === "" ||
       o.order_number.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      o.customer_name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (o.customer_phone && o.customer_phone.includes(searchQuery)) ||
-      o.items.some((it) => it.title.toLowerCase().includes(searchQuery.toLowerCase()));
-
+      o.customer_name.toLowerCase().includes(searchQuery.toLowerCase());
     return matchesStatus && matchesPayment && matchesSearch;
   });
 
-  // Calculate Metrics
-  const totalRevenue = orders.reduce(
-    (sum, o) => sum + (o.status !== "CANCELLED" ? parseFloat(o.total_amount_lkr) : 0),
-    0
-  );
-  const paidRevenue = orders.reduce(
-    (sum, o) => sum + (o.payment_status === "PAID" ? parseFloat(o.total_amount_lkr) : 0),
-    0
-  );
-  const pendingPayment = orders.reduce(
-    (sum, o) =>
-      sum + (o.payment_status !== "PAID" && o.status !== "CANCELLED" ? parseFloat(o.total_amount_lkr) : 0),
-    0
-  );
-  const queuedCount = orders.filter((o) => o.status === "QUEUED").length;
-  const completedCount = orders.filter((o) => o.status === "COMPLETED" || o.status === "DELIVERED").length;
-
   return (
-    <div className="flex h-screen overflow-hidden bg-slate-100">
+    <div className="flex h-screen overflow-hidden bg-slate-100 font-sans">
       <Sidebar onOpenQuickExpense={() => {}} />
 
       <div className="flex-1 flex flex-col min-w-0 h-screen overflow-hidden">
@@ -346,10 +454,10 @@ export default function OrdersPage() {
             </div>
             <div>
               <h1 className="text-base font-bold text-slate-900 tracking-tight">
-                3D Printing Orders & Production Queue
+                Production, Quotations & Invoicing Hub
               </h1>
               <p className="text-xs text-slate-500">
-                Workshop manufacturing jobs, partner payment tracking, and print completion
+                Manage live manufacturing jobs, technical quotation pricing reviews, and official customer invoices
               </p>
             </div>
           </div>
@@ -357,420 +465,680 @@ export default function OrdersPage() {
           <div className="flex items-center space-x-2">
             <button
               type="button"
-              onClick={fetchOrders}
+              onClick={fetchAllData}
               disabled={loading}
               className="flex items-center space-x-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-lg border border-slate-200 transition-colors cursor-pointer"
             >
               <RotateCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
-              <span>Refresh Queue</span>
+              <span>Refresh</span>
             </button>
             <Link
               href="/3d-printing"
               className="flex items-center space-x-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold rounded-lg shadow-sm transition-all"
             >
               <Layers className="w-3.5 h-3.5" />
-              <span>New 3D Print / Slice</span>
+              <span>New 3D Print</span>
             </Link>
           </div>
         </div>
 
-        {/* Metrics Banner */}
-        <div className="px-6 py-3.5 grid grid-cols-4 gap-4 shrink-0 bg-slate-50 border-b border-slate-200">
-          <div className="bg-white p-3 rounded-xl border border-slate-200 shadow-sm">
-            <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-              Total Order Revenue
-            </span>
-            <div className="text-lg font-black text-slate-900 font-mono mt-0.5">
-              {formatLKR(totalRevenue.toFixed(2))}
-            </div>
-          </div>
-          <div className="bg-white p-3 rounded-xl border border-emerald-200 bg-emerald-50/20 shadow-sm">
-            <span className="text-[10px] font-bold text-emerald-700 uppercase tracking-wider block">
-              Payment Received (Paid)
-            </span>
-            <div className="text-lg font-black text-emerald-800 font-mono mt-0.5">
-              {formatLKR(paidRevenue.toFixed(2))}
-            </div>
-          </div>
-          <div className="bg-white p-3 rounded-xl border border-rose-200 bg-rose-50/20 shadow-sm">
-            <span className="text-[10px] font-bold text-rose-700 uppercase tracking-wider block">
-              Payment Pending (Unpaid)
-            </span>
-            <div className="text-lg font-black text-rose-800 font-mono mt-0.5">
-              {formatLKR(pendingPayment.toFixed(2))}
-            </div>
-          </div>
-          <div className="bg-white p-3 rounded-xl border border-slate-200 shadow-sm">
-            <span className="text-[10px] font-bold text-amber-600 uppercase tracking-wider block">
-              Production Queue
-            </span>
-            <div className="text-lg font-black text-slate-900 font-mono mt-0.5">
-              {queuedCount} Queued • {completedCount} Done
-            </div>
-          </div>
+        {/* Main Section Navigation Tabs */}
+        <div className="bg-slate-50 border-b border-slate-200 px-6 flex space-x-6 text-xs sm:text-sm font-semibold shrink-0">
+          <button
+            onClick={() => setMainTab("orders")}
+            className={`py-3 flex items-center space-x-2 border-b-2 cursor-pointer transition ${
+              mainTab === "orders"
+                ? "border-blue-600 text-blue-600 font-bold"
+                : "border-transparent text-slate-500 hover:text-slate-900"
+            }`}
+          >
+            <ShoppingBag className="w-4 h-4" />
+            <span>Production Orders ({orders.length})</span>
+          </button>
+
+          <button
+            onClick={() => setMainTab("quotations")}
+            className={`py-3 flex items-center space-x-2 border-b-2 cursor-pointer transition ${
+              mainTab === "quotations"
+                ? "border-blue-600 text-blue-600 font-bold"
+                : "border-transparent text-slate-500 hover:text-slate-900"
+            }`}
+          >
+            <FileText className="w-4 h-4" />
+            <span>Quotations & Technical Review ({quotations.length})</span>
+          </button>
+
+          <button
+            onClick={() => setMainTab("invoices")}
+            className={`py-3 flex items-center space-x-2 border-b-2 cursor-pointer transition ${
+              mainTab === "invoices"
+                ? "border-blue-600 text-blue-600 font-bold"
+                : "border-transparent text-slate-500 hover:text-slate-900"
+            }`}
+          >
+            <Receipt className="w-4 h-4" />
+            <span>Official Invoices ({invoices.length})</span>
+          </button>
         </div>
 
-        {/* Filter Toolbar */}
-        <div className="px-6 py-3 bg-white border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 shrink-0">
-          <div className="flex flex-wrap items-center gap-3">
-            {/* Status Tabs - Simple Pipeline: All, Queued, Done Printing, Delivered */}
-            <div className="flex items-center space-x-1.5 overflow-x-auto text-xs font-medium">
-              {[
-                { id: "ALL", label: "All Orders", count: orders.length },
-                { id: "QUEUED", label: "Queued to Print", count: queuedCount },
-                { id: "COMPLETED", label: "Done Printing", count: orders.filter((o) => o.status === "COMPLETED").length },
-                { id: "DELIVERED", label: "Delivered", count: orders.filter((o) => o.status === "DELIVERED").length },
-              ].map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setFilterStatus(tab.id)}
-                  className={`px-3 py-1.5 rounded-lg border text-xs font-semibold transition-all cursor-pointer ${
-                    filterStatus === tab.id
-                      ? "bg-slate-900 text-white border-slate-900 shadow-sm"
-                      : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"
-                  }`}
-                >
-                  {tab.label} ({tab.count})
-                </button>
-              ))}
+        {/* TAB 1: PRODUCTION ORDERS */}
+        {mainTab === "orders" && (
+          <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
+            {/* Filter Toolbar */}
+            <div className="px-6 py-3 bg-white border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 shrink-0">
+              <div className="flex items-center space-x-2 text-xs">
+                {["ALL", "QUEUED", "COMPLETED", "DELIVERED"].map((st) => (
+                  <button
+                    key={st}
+                    onClick={() => setFilterStatus(st)}
+                    className={`px-3 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${
+                      filterStatus === st
+                        ? "bg-slate-900 text-white border-slate-900"
+                        : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"
+                    }`}
+                  >
+                    {st === "ALL" ? `All (${orders.length})` : st}
+                  </button>
+                ))}
+              </div>
+
+              <div className="relative w-64">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  placeholder="Search orders..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="w-full pl-8 pr-3 py-1 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
             </div>
 
-            <div className="h-5 w-px bg-slate-200 hidden sm:block" />
+            {/* Orders Table */}
+            <div className="flex-1 overflow-y-auto p-6">
+              {filteredOrders.length === 0 ? (
+                <div className="bg-white rounded-xl border border-slate-200 p-12 text-center text-slate-500">
+                  <ShoppingBag className="w-8 h-8 text-slate-300 mx-auto mb-2" />
+                  <span className="text-xs font-semibold">No matching production orders</span>
+                </div>
+              ) : (
+                <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-sm">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50 text-slate-600 uppercase text-[10px] tracking-wider border-b border-slate-200 font-bold">
+                      <tr>
+                        <th className="py-3 px-4">Order # & Type</th>
+                        <th className="py-3 px-4">Customer</th>
+                        <th className="py-3 px-4">Job Item</th>
+                        <th className="py-3 px-4">Payment Information</th>
+                        <th className="py-3 px-4 text-center">Status</th>
+                        <th className="py-3 px-4 text-center">Production Actions</th>
+                        <th className="py-3 px-4 text-right">Technical Review</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {filteredOrders.map((order) => {
+                        const total = parseFloat(order.total_amount_lkr) || 0;
+                        const paid = parseFloat(order.paid_amount_lkr || "0") || 0;
+                        const balance = Math.max(0, total - paid);
+                        const isPCB = order.order_type === "PCB_PRINTING";
 
-            {/* Payment Filter */}
-            <div className="flex items-center space-x-1.5 text-xs font-medium">
-              <span className="text-[11px] text-slate-400 font-bold uppercase">Payment:</span>
-              {[
-                { id: "ALL", label: "All" },
-                { id: "PAID", label: "Paid" },
-                { id: "UNPAID", label: "Unpaid" },
-              ].map((pTab) => (
-                <button
-                  key={pTab.id}
-                  type="button"
-                  onClick={() => setFilterPayment(pTab.id)}
-                  className={`px-2 py-1 rounded-md text-[11px] font-bold border transition-all cursor-pointer ${
-                    filterPayment === pTab.id
-                      ? pTab.id === "PAID"
-                        ? "bg-emerald-600 text-white border-emerald-600"
-                        : pTab.id === "UNPAID"
-                        ? "bg-rose-600 text-white border-rose-600"
-                        : "bg-slate-800 text-white border-slate-800"
-                      : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
-                  }`}
-                >
-                  {pTab.label}
-                </button>
-              ))}
+                        return (
+                          <tr key={order.id} className="hover:bg-slate-50/80 transition">
+                            <td className="py-3 px-4">
+                              <span className="font-mono font-bold text-slate-900 block">
+                                {order.order_number}
+                              </span>
+                              <span className={`inline-block px-1.5 py-0.5 rounded text-[10px] font-bold mt-0.5 ${
+                                isPCB
+                                  ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                  : "bg-blue-50 text-blue-700 border border-blue-200"
+                              }`}>
+                                {isPCB ? "PCB CNC Milling" : "3D Printing"}
+                              </span>
+                            </td>
+
+                            <td className="py-3 px-4">
+                              <span className="font-bold text-slate-900 block">{order.customer_name}</span>
+                              <span className="text-[10px] text-slate-400 block">{order.customer_phone || order.customer_email || "No contact"}</span>
+                            </td>
+
+                            <td className="py-3 px-4">
+                              <span className="truncate block max-w-[180px] font-medium text-slate-800">
+                                {order.items[0]?.title || "Custom Job"}
+                              </span>
+                              <span className="text-[10px] text-slate-500">
+                                Qty: {order.items[0]?.quantity || 1} • {order.items[0]?.material || "Standard"}
+                              </span>
+                            </td>
+
+                            {/* Payment Information */}
+                            <td className="py-3 px-4">
+                              <div className="space-y-1">
+                                <div className="flex items-center space-x-2">
+                                  <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                                    order.payment_status === "PAID"
+                                      ? "bg-emerald-100 text-emerald-800 border border-emerald-200"
+                                      : order.payment_status === "PARTIALLY_PAID"
+                                      ? "bg-amber-100 text-amber-800 border border-amber-200"
+                                      : "bg-rose-100 text-rose-800 border border-rose-200"
+                                  }`}>
+                                    {order.payment_status}
+                                  </span>
+                                  {order.payment_status !== "PAID" && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setPaymentModalOrder(order);
+                                        setPaymentAmount(balance.toFixed(2));
+                                      }}
+                                      className="px-2 py-0.5 bg-blue-600 hover:bg-blue-500 text-white rounded text-[10px] font-bold cursor-pointer"
+                                    >
+                                      Record Payment
+                                    </button>
+                                  )}
+                                </div>
+
+                                <div className="text-[11px] font-mono">
+                                  <span className="text-slate-500">Total: </span>
+                                  <strong className="text-slate-900">{formatLKR(total.toFixed(2))}</strong>
+                                  <span className="mx-1 text-slate-300">|</span>
+                                  <span className="text-slate-500">Paid: </span>
+                                  <span className="text-emerald-700 font-semibold">{formatLKR(paid.toFixed(2))}</span>
+                                  {balance > 0 && (
+                                    <>
+                                      <span className="mx-1 text-slate-300">|</span>
+                                      <span className="text-slate-500">Due: </span>
+                                      <span className="text-rose-700 font-bold">{formatLKR(balance.toFixed(2))}</span>
+                                    </>
+                                  )}
+                                </div>
+
+                                {order.payment_collected_by && (
+                                  <div className="text-[10px] text-slate-500">
+                                    Collector: <strong className="text-slate-800">{order.payment_collected_by}</strong> ({order.payment_method || "Cash"})
+                                    {order.paid_at && (
+                                      <span className="text-slate-400 ml-1">
+                                        • {new Date(order.paid_at).toLocaleDateString()}
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            </td>
+
+                            {/* Status */}
+                            <td className="py-3 px-4 text-center">
+                              <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                                order.status === "COMPLETED"
+                                  ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
+                                  : order.status === "DELIVERED"
+                                  ? "bg-slate-100 text-slate-700 border border-slate-200"
+                                  : "bg-amber-50 text-amber-800 border border-amber-200"
+                              }`}>
+                                {order.status}
+                              </span>
+                            </td>
+
+                            {/* Button-Based Production Actions */}
+                            <td className="py-3 px-4 text-center">
+                              <div className="flex items-center justify-center space-x-1.5">
+                                {order.status === "QUEUED" && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      disabled={updatingId === order.id}
+                                      onClick={() => handleUpdateStatus(order.id, "COMPLETED")}
+                                      className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded text-[10px] font-bold flex items-center space-x-1 shadow-xs transition cursor-pointer"
+                                    >
+                                      <CheckCircle2 className="w-3 h-3" />
+                                      <span>{isPCB ? "Done Milling" : "Done Printing"}</span>
+                                    </button>
+
+                                    <button
+                                      type="button"
+                                      disabled
+                                      className="px-2.5 py-1 bg-slate-100 text-slate-400 rounded text-[10px] font-bold flex items-center space-x-1 cursor-not-allowed border border-slate-200"
+                                      title="Complete production first before delivery"
+                                    >
+                                      <Truck className="w-3 h-3" />
+                                      <span>Delivered</span>
+                                    </button>
+                                  </>
+                                )}
+
+                                {order.status === "COMPLETED" && (
+                                  <button
+                                    type="button"
+                                    disabled={updatingId === order.id}
+                                    onClick={() => handleUpdateStatus(order.id, "DELIVERED")}
+                                    className="px-3 py-1 bg-blue-600 hover:bg-blue-500 text-white rounded text-[10px] font-bold flex items-center space-x-1 shadow-xs transition cursor-pointer"
+                                  >
+                                    <Truck className="w-3 h-3" />
+                                    <span>Delivered</span>
+                                  </button>
+                                )}
+
+                                {order.status === "DELIVERED" && (
+                                  <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded border border-emerald-200 flex items-center space-x-1">
+                                    <Check className="w-3 h-3" />
+                                    <span>Delivered</span>
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+
+                            {/* Review & Price Revision */}
+                            <td className="py-3 px-4 text-right">
+                              <button
+                                type="button"
+                                onClick={() => handleOpenOrderReview(order)}
+                                className="px-2.5 py-1 bg-slate-900 hover:bg-slate-800 text-white rounded text-[10px] font-bold flex items-center space-x-1 ml-auto cursor-pointer"
+                              >
+                                <span>Review & Price</span>
+                                <ArrowRight className="w-3 h-3" />
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           </div>
+        )}
 
-          {/* Search Box */}
-          <div className="relative">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
-            <input
-              type="text"
-              placeholder="Search by order #, client, model..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="pl-8 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs w-60 focus:ring-2 focus:ring-blue-500 focus:outline-none"
-            />
+        {/* TAB 2: QUOTATIONS & TECHNICAL REVIEW */}
+        {mainTab === "quotations" && (
+          <div className="flex-1 overflow-y-auto p-6">
+            <div className="mb-4 bg-amber-50 border border-amber-200 rounded-xl p-3 text-amber-900 text-xs flex items-center space-x-2">
+              <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+              <span>
+                <strong>Quotation vs Invoice Rule:</strong> Initial quotations are estimates only. Review specifications, adjust final price if needed, and issue an official invoice once agreed.
+              </span>
+            </div>
+
+            <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-sm">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 text-slate-600 uppercase text-[10px] tracking-wider border-b border-slate-200 font-bold">
+                  <tr>
+                    <th className="py-3 px-4">Quote #</th>
+                    <th className="py-3 px-4">Customer</th>
+                    <th className="py-3 px-4">Items Requested</th>
+                    <th className="py-3 px-4 text-right">Estimated (LKR)</th>
+                    <th className="py-3 px-4 text-right">Final Agreed (LKR)</th>
+                    <th className="py-3 px-4 text-center">Status</th>
+                    <th className="py-3 px-4 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {quotations.map((quote) => (
+                    <tr key={quote.id} className="hover:bg-slate-50/80 transition">
+                      <td className="py-3 px-4 font-mono font-bold text-blue-700">
+                        {quote.quotation_number}
+                      </td>
+                      <td className="py-3 px-4">
+                        <strong className="text-slate-900 block">{quote.customer_name}</strong>
+                        <span className="text-[10px] text-slate-400 block">{quote.customer_email || quote.customer_phone || ""}</span>
+                      </td>
+                      <td className="py-3 px-4">
+                        <span className="font-medium text-slate-800 block truncate max-w-[200px]">
+                          {quote.items[0]?.title}
+                        </span>
+                        <span className="text-[10px] text-slate-500">
+                          Qty: {quote.items[0]?.quantity} pcs
+                        </span>
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono text-slate-600">
+                        {formatLKR(quote.estimated_amount_lkr || quote.total_amount_lkr)}
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono font-bold text-slate-900">
+                        {quote.final_amount_lkr ? formatLKR(quote.final_amount_lkr) : "—"}
+                      </td>
+                      <td className="py-3 px-4 text-center">
+                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                          quote.status === "INVOICED"
+                            ? "bg-emerald-100 text-emerald-800 border border-emerald-200"
+                            : quote.status === "CONFIRMED"
+                            ? "bg-blue-100 text-blue-800"
+                            : quote.status === "PRICE_REVISED"
+                            ? "bg-amber-100 text-amber-800"
+                            : "bg-slate-100 text-slate-700"
+                        }`}>
+                          {quote.status}
+                        </span>
+                      </td>
+                      <td className="py-3 px-4 text-right space-x-2">
+                        {/* Revise Price Button */}
+                        {quote.status !== "INVOICED" && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRevisionQuote(quote);
+                              setRevisedAmount(quote.final_amount_lkr || quote.estimated_amount_lkr || quote.total_amount_lkr);
+                              setRevisionNotes(quote.price_revision_notes || "");
+                            }}
+                            className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded font-semibold text-[11px] cursor-pointer"
+                          >
+                            Revise Price
+                          </button>
+                        )}
+
+                        {/* Issue Final Invoice */}
+                        {quote.status !== "INVOICED" ? (
+                          <button
+                            type="button"
+                            onClick={() => handleGenerateInvoice(quote.id)}
+                            className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded font-bold text-[11px] cursor-pointer shadow-xs"
+                          >
+                            Issue Invoice
+                          </button>
+                        ) : quote.invoice ? (
+                          <button
+                            type="button"
+                            onClick={() => setViewInvoice(quote.invoice!)}
+                            className="px-2.5 py-1 bg-blue-600 hover:bg-blue-500 text-white rounded font-bold text-[11px] cursor-pointer shadow-xs"
+                          >
+                            View {quote.invoice.invoice_number}
+                          </button>
+                        ) : null}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {/* TAB 3: OFFICIAL INVOICES */}
+        {mainTab === "invoices" && (
+          <div className="flex-1 overflow-y-auto p-6">
+            <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-sm">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 text-slate-600 uppercase text-[10px] tracking-wider border-b border-slate-200 font-bold">
+                  <tr>
+                    <th className="py-3 px-4">Invoice #</th>
+                    <th className="py-3 px-4">Customer</th>
+                    <th className="py-3 px-4">Issue Date</th>
+                    <th className="py-3 px-4">Due Date</th>
+                    <th className="py-3 px-4 text-right">Total Amount (LKR)</th>
+                    <th className="py-3 px-4 text-center">Status</th>
+                    <th className="py-3 px-4 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {invoices.map((inv) => (
+                    <tr key={inv.id} className="hover:bg-slate-50/80 transition">
+                      <td className="py-3 px-4 font-mono font-bold text-emerald-700">
+                        {inv.invoice_number}
+                      </td>
+                      <td className="py-3 px-4">
+                        <strong className="text-slate-900 block">{inv.customer_name}</strong>
+                        <span className="text-[10px] text-slate-400 block">{inv.customer_email || ""}</span>
+                      </td>
+                      <td className="py-3 px-4 text-slate-600">
+                        {new Date(inv.issue_date).toLocaleDateString()}
+                      </td>
+                      <td className="py-3 px-4 text-slate-600">
+                        {new Date(inv.due_date).toLocaleDateString()}
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono font-bold text-slate-900">
+                        {formatLKR(inv.total_amount_lkr)}
+                      </td>
+                      <td className="py-3 px-4 text-center">
+                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                          inv.status === "PAID"
+                            ? "bg-emerald-100 text-emerald-800"
+                            : "bg-amber-100 text-amber-800"
+                        }`}>
+                          {inv.status}
+                        </span>
+                      </td>
+                      <td className="py-3 px-4 text-right">
+                        <button
+                          type="button"
+                          onClick={() => setViewInvoice(inv)}
+                          className="px-3 py-1 bg-slate-900 hover:bg-slate-800 text-white rounded text-xs font-bold cursor-pointer"
+                        >
+                          View / Print
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Modal: Price Revision */}
+      {revisionQuote && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4 animate-in fade-in">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden">
+            <div className="bg-slate-900 px-5 py-4 text-white flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-bold">Revise Quotation Price</h3>
+                <p className="text-[11px] text-slate-400">{revisionQuote.quotation_number} • {revisionQuote.customer_name}</p>
+              </div>
+              <button onClick={() => setRevisionQuote(null)} className="text-slate-400 hover:text-white cursor-pointer">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleRevisePriceSubmit} className="p-5 space-y-4 text-xs">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                  Final Amount (LKR)
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  required
+                  value={revisedAmount}
+                  onChange={(e) => setRevisedAmount(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono font-bold text-sm focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                  Price Revision Explanation / Technical Notes
+                </label>
+                <textarea
+                  rows={3}
+                  placeholder="e.g. Adjusted after 3D slicer toolpath review for thin-wall supports and extra milling time..."
+                  value={revisionNotes}
+                  onChange={(e) => setRevisionNotes(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                />
+              </div>
+
+              <div className="flex justify-end space-x-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setRevisionQuote(null)}
+                  className="px-4 py-2 border border-slate-300 rounded-lg font-semibold cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={revisionSubmitting}
+                  className="px-5 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg font-bold cursor-pointer disabled:opacity-50"
+                >
+                  {revisionSubmitting ? "Updating..." : "Save Revision"}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
+      )}
 
-        {/* Main Orders Table View */}
-        <main className="flex-1 overflow-y-auto p-6">
-          {errorMessage && (
-            <div className="mb-4 p-3 bg-rose-50 border border-rose-200 text-rose-800 rounded-xl text-xs flex items-center space-x-2">
-              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
-              <span>{errorMessage}</span>
+      {/* Modal: View Official Invoice */}
+      {viewInvoice && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/70 backdrop-blur-sm p-4 animate-in fade-in">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-2xl overflow-hidden flex flex-col max-h-[90vh]">
+            <div className="bg-slate-900 px-6 py-4 text-white flex items-center justify-between shrink-0">
+              <h3 className="text-sm font-bold">Official Invoice: {viewInvoice.invoice_number}</h3>
+              <button onClick={() => setViewInvoice(null)} className="text-slate-400 hover:text-white cursor-pointer">
+                <X className="w-5 h-5" />
+              </button>
             </div>
-          )}
 
-          {loading ? (
-            <div className="py-20 flex flex-col items-center justify-center space-y-3">
-              <RotateCw className="w-8 h-8 text-blue-600 animate-spin" />
-              <span className="text-xs font-bold text-slate-600">Loading VisionCraft Orders...</span>
-            </div>
-          ) : filteredOrders.length === 0 ? (
-            <div className="py-16 text-center border-2 border-dashed border-slate-200 rounded-2xl bg-white p-8 max-w-lg mx-auto">
-              <div className="w-12 h-12 rounded-full bg-slate-100 flex items-center justify-center mx-auto mb-3">
-                <ShoppingBag className="w-6 h-6 text-slate-400" />
+            <div className="p-8 overflow-y-auto space-y-6 text-xs text-slate-800">
+              <div className="flex justify-between items-start pb-6 border-b border-slate-200">
+                <div>
+                  <div className="flex items-center space-x-2">
+                    <div className="w-8 h-8 rounded-lg overflow-hidden bg-slate-900 flex items-center justify-center shrink-0 border border-slate-300">
+                      <Image
+                        src="/logo.jpg"
+                        alt="VisionCraft"
+                        width={32}
+                        height={32}
+                        className="object-contain"
+                      />
+                    </div>
+                    <span className="text-xl font-black text-slate-900">VisionCraft Solutions</span>
+                  </div>
+                  <p className="text-slate-500 text-[11px] mt-1">
+                    3D Printing & CNC PCB Prototyping<br />
+                    Colombo, Sri Lanka • support@visioncraft.lk
+                  </p>
+                </div>
+
+                <div className="text-right">
+                  <span className="text-xs uppercase font-bold text-slate-400 block tracking-wider">OFFICIAL INVOICE</span>
+                  <span className="text-lg font-black font-mono text-slate-900 block mt-0.5">
+                    {viewInvoice.invoice_number}
+                  </span>
+                  <span className="text-[10px] text-slate-500 block mt-1">
+                    Issue Date: {new Date(viewInvoice.issue_date).toLocaleDateString()}
+                  </span>
+                  <span className="text-[10px] font-bold text-rose-600 block">
+                    Due Date: {new Date(viewInvoice.due_date).toLocaleDateString()}
+                  </span>
+                </div>
               </div>
-              <h3 className="font-bold text-sm text-slate-800">No Orders Found</h3>
-              <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
-                {orders.length === 0
-                  ? "You haven't queued any production orders yet. Slice an STL model in 3D Printing or upload a Gerber PCB to click 'Add to Order'."
-                  : "No orders match your active filter."}
-              </p>
-              <div className="mt-4 flex items-center justify-center space-x-2">
-                <Link
-                  href="/3d-printing"
-                  className="inline-flex items-center space-x-1.5 px-3 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-bold shadow-sm transition-all"
-                >
-                  <Layers className="w-3.5 h-3.5" />
-                  <span>3D Printing Studio</span>
-                </Link>
-                <Link
-                  href="/engineering"
-                  className="inline-flex items-center space-x-1.5 px-3 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-bold shadow-sm transition-all"
-                >
-                  <Cpu className="w-3.5 h-3.5 text-blue-400" />
-                  <span>PCB Studio</span>
-                </Link>
+
+              <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 flex justify-between">
+                <div>
+                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Billed To</span>
+                  <strong className="text-sm text-slate-900 block mt-0.5">{viewInvoice.customer_name}</strong>
+                  {viewInvoice.customer_email && <span className="text-slate-500 block">{viewInvoice.customer_email}</span>}
+                </div>
+                <div className="text-right">
+                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Status</span>
+                  <span className="px-2.5 py-1 rounded bg-emerald-100 text-emerald-800 font-bold inline-block mt-1">
+                    {viewInvoice.status}
+                  </span>
+                </div>
               </div>
-            </div>
-          ) : (
-            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-              <div className="overflow-x-auto">
+
+              <div className="border border-slate-200 rounded-xl overflow-hidden">
                 <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase text-[10px] font-bold tracking-wider">
+                  <thead className="bg-slate-100 text-slate-600 uppercase text-[10px] tracking-wider border-b border-slate-200">
                     <tr>
-                      <th className="py-3 px-4">Order #</th>
-                      <th className="py-3 px-4">Customer Details</th>
-                      <th className="py-3 px-4">Model & Spec</th>
-                      <th className="py-3 px-4 text-center">Qty</th>
-                      <th className="py-3 px-4 text-right">Order Value (LKR)</th>
-                      <th className="py-3 px-4 text-center">Payment Status</th>
-                      <th className="py-3 px-4 text-center">Production Status</th>
-                      <th className="py-3 px-4 text-right">Production Action</th>
+                      <th className="py-2.5 px-4 font-bold">Description</th>
+                      <th className="py-2.5 px-4 text-right font-bold">Amount (LKR)</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {filteredOrders.map((order) => {
-                      const item = order.items && order.items[0];
-                      const cfg = STATUS_CONFIG[order.status] || STATUS_CONFIG.QUEUED;
-                      const Icon = cfg.icon;
-                      const isPaid = order.payment_status === "PAID";
-
-                      return (
-                        <tr key={order.id} className="hover:bg-slate-50/70 transition-colors">
-                          {/* Order Number */}
-                          <td className="py-3.5 px-4 font-mono font-bold text-slate-900">
-                            <span className="bg-slate-100 px-2 py-1 rounded text-slate-800 border border-slate-200">
-                              {order.order_number}
-                            </span>
-                            <div className="text-[10px] text-slate-400 font-normal mt-1">
-                              {new Date(order.created_at).toLocaleDateString()}
-                            </div>
-                          </td>
-
-                          {/* Customer */}
-                          <td className="py-3.5 px-4">
-                            <div className="font-bold text-slate-900 flex items-center space-x-1.5">
-                              <UserIcon className="w-3.5 h-3.5 text-slate-400" />
-                              <span>{order.customer_name}</span>
-                            </div>
-                            {order.customer_phone && (
-                              <div className="text-[11px] text-slate-500 flex items-center space-x-1 mt-0.5">
-                                <Phone className="w-3 h-3 text-slate-400" />
-                                <a
-                                  href={`tel:${order.customer_phone}`}
-                                  className="hover:text-blue-600 hover:underline"
-                                >
-                                  {order.customer_phone}
-                                </a>
-                              </div>
-                            )}
-                          </td>
-
-                          {/* Model Specs */}
-                          <td className="py-3.5 px-4 max-w-xs">
-                            <span className="font-semibold text-slate-900 block truncate">
-                              {item ? item.title : "3D Print Job"}
-                            </span>
-                            {item && (
-                              <div className="text-[10px] text-slate-500 font-medium space-x-1.5 mt-0.5">
-                                <span>{item.material}</span>
-                                <span>•</span>
-                                <span>{item.layer_height_mm}mm layers</span>
-                                <span>•</span>
-                                <span className="font-mono">{item.filament_grams}g</span>
-                              </div>
-                            )}
-                            {order.notes && (
-                              <div className="text-[10px] text-slate-400 italic mt-0.5 truncate">
-                                Note: {order.notes}
-                              </div>
-                            )}
-                          </td>
-
-                          {/* Quantity */}
-                          <td className="py-3.5 px-4 text-center font-mono font-bold text-slate-800">
-                            {item ? item.quantity : 1} pcs
-                          </td>
-
-                          {/* Total LKR */}
-                          <td className="py-3.5 px-4 text-right font-mono font-extrabold text-slate-900 text-sm">
-                            {formatLKR(order.total_amount_lkr)}
-                          </td>
-
-                          {/* Payment Status Column (With Partner Collection Tracking) */}
-                          <td className="py-3.5 px-4 text-center">
-                            {isPaid ? (
-                              <div className="inline-flex flex-col items-center">
-                                <span className="inline-flex items-center space-x-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
-                                  <Check className="w-3 h-3 text-emerald-700" />
-                                  <span>Paid in Full</span>
-                                </span>
-                                <span className="text-[10px] text-emerald-700 font-semibold mt-0.5">
-                                  Collected by: <strong>{order.payment_collected_by || order.assigned_partner || "Janitha"}</strong>
-                                </span>
-                                <span className="text-[9px] text-slate-400 font-medium">
-                                  {order.payment_method || "Bank Transfer"}
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() => handleRevertPayment(order.id)}
-                                  className="text-[9px] text-slate-400 hover:text-rose-600 underline mt-0.5 cursor-pointer"
-                                >
-                                  Mark Unpaid
-                                </button>
-                              </div>
-                            ) : (
-                              <div className="inline-flex flex-col items-center space-y-1">
-                                <span className="inline-flex items-center space-x-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-800 border border-rose-200">
-                                  <span>Payment Pending</span>
-                                </span>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setSelectedCollector(currentPartner || "Janitha");
-                                    setSelectedMethod("Commercial Bank Transfer");
-                                    setPaymentModalOrder(order);
-                                  }}
-                                  className="text-[10px] font-bold text-emerald-700 hover:text-emerald-900 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-2.5 py-1 rounded-md transition-all cursor-pointer shadow-xs"
-                                >
-                                  + Record Payment
-                                </button>
-                              </div>
-                            )}
-                          </td>
-
-                          {/* Production Status Badge */}
-                          <td className="py-3.5 px-4 text-center">
-                            <span
-                              className={`inline-flex items-center space-x-1 px-2.5 py-1 rounded-full text-[11px] font-bold border ${cfg.badge}`}
-                            >
-                              <Icon className="w-3 h-3" />
-                              <span>{cfg.label}</span>
-                            </span>
-                          </td>
-
-                          {/* Direct Production Action: Done Printing or Deliver */}
-                          <td className="py-3.5 px-4 text-right">
-                            <div className="flex items-center justify-end space-x-2">
-                              {/* If Queued: Single Click -> Done Printing */}
-                              {order.status === "QUEUED" && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleUpdateStatus(order.id, "COMPLETED")}
-                                  disabled={updatingId === order.id}
-                                  className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center space-x-1 shadow-sm"
-                                >
-                                  <PackageCheck className="w-3.5 h-3.5" />
-                                  <span>Done Printing</span>
-                                </button>
-                              )}
-
-                              {/* If Completed: Single Click -> Deliver */}
-                              {order.status === "COMPLETED" && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleUpdateStatus(order.id, "DELIVERED")}
-                                  disabled={updatingId === order.id}
-                                  className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center space-x-1 shadow-sm"
-                                >
-                                  <Truck className="w-3.5 h-3.5 text-emerald-400" />
-                                  <span>Deliver</span>
-                                </button>
-                              )}
-
-                              {order.status === "DELIVERED" && (
-                                <span className="text-[10px] font-bold text-slate-400 uppercase bg-slate-100 px-2 py-1 rounded border border-slate-200">
-                                  Archived
-                                </span>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
+                  <tbody>
+                    <tr className="border-b border-slate-100">
+                      <td className="py-3 px-4 font-medium text-slate-900">
+                        Prototyping & Manufacturing Services as per Quote
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono font-bold">
+                        {formatLKR(viewInvoice.subtotal_lkr)}
+                      </td>
+                    </tr>
+                    <tr className="bg-slate-50 font-black text-sm">
+                      <td className="py-3 px-4 text-slate-900">Total Payable Amount</td>
+                      <td className="py-3 px-4 text-right font-mono text-emerald-900">
+                        {formatLKR(viewInvoice.total_amount_lkr)}
+                      </td>
+                    </tr>
                   </tbody>
                 </table>
               </div>
-            </div>
-          )}
-        </main>
-      </div>
 
-      {/* ========================================================================= */}
-      {/* Modal: Record Partner Payment */}
-      {/* ========================================================================= */}
-      {paymentModalOrder && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4 animate-in fade-in">
-          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-sm overflow-hidden flex flex-col">
-            <div className="bg-slate-900 px-5 py-3.5 text-white flex items-center justify-between">
-              <div className="flex items-center space-x-2">
-                <div className="p-1.5 rounded-lg bg-emerald-600/30 text-emerald-400 border border-emerald-500/30">
-                  <CreditCard className="w-4 h-4" />
-                </div>
-                <div>
-                  <h3 className="text-xs font-bold tracking-tight">Record Payment Received</h3>
-                  <p className="text-[10px] text-slate-400 font-mono">{paymentModalOrder.order_number}</p>
-                </div>
+              <div className="p-3.5 bg-blue-50/70 border border-blue-200 rounded-xl text-[11px] text-blue-900">
+                <strong className="block font-bold">Bank Transfer Instructions:</strong>
+                <p>Account Name: VisionCraft Solutions • Currency: LKR (Sri Lankan Rupees)</p>
+                <p>Transfer Remarks Reference: <strong>{viewInvoice.invoice_number}</strong></p>
               </div>
+            </div>
+
+            <div className="px-6 py-3 bg-slate-50 border-t border-slate-200 flex justify-between items-center shrink-0">
               <button
                 type="button"
-                onClick={() => setPaymentModalOrder(null)}
-                className="text-slate-400 hover:text-white p-1"
+                onClick={() => window.print()}
+                className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-bold transition flex items-center space-x-1.5 cursor-pointer"
               >
-                <X className="w-4 h-4" />
+                <Printer className="w-3.5 h-3.5" />
+                <span>Print Invoice</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewInvoice(null)}
+                className="px-4 py-2 border border-slate-300 text-slate-700 hover:bg-slate-100 rounded-lg text-xs font-bold cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Collect Payment */}
+      {paymentModalOrder && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4 animate-in fade-in">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden">
+            <div className="bg-slate-900 px-5 py-4 text-white flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-bold">Record Customer Payment</h3>
+                <p className="text-[11px] text-slate-400">{paymentModalOrder.order_number} • {paymentModalOrder.customer_name}</p>
+              </div>
+              <button onClick={() => setPaymentModalOrder(null)} className="text-slate-400 hover:text-white cursor-pointer">
+                <X className="w-5 h-5" />
               </button>
             </div>
 
             <form onSubmit={handleSubmitPayment} className="p-5 space-y-4 text-xs">
-              {/* Order Amount Banner */}
-              <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3 text-center">
-                <span className="text-[10px] uppercase tracking-wider font-bold text-emerald-700 block">
-                  Amount to Collect
-                </span>
-                <div className="text-xl font-extrabold text-emerald-900 font-mono mt-0.5">
-                  {formatLKR(paymentModalOrder.total_amount_lkr)}
+              <div className="p-3 bg-emerald-50 rounded-xl border border-emerald-200 space-y-1">
+                <div className="flex justify-between items-center text-slate-700">
+                  <span>Total Order Amount:</span>
+                  <span className="font-mono font-bold text-slate-900">{formatLKR(paymentModalOrder.total_amount_lkr)}</span>
                 </div>
-                <div className="text-[10px] text-slate-500 mt-0.5">
-                  Customer: <strong>{paymentModalOrder.customer_name}</strong>
+                <div className="flex justify-between items-center text-slate-700">
+                  <span>Already Paid:</span>
+                  <span className="font-mono text-emerald-700 font-semibold">{formatLKR(paymentModalOrder.paid_amount_lkr || "0.00")}</span>
+                </div>
+                <div className="flex justify-between items-center text-slate-900 border-t border-emerald-200/60 pt-1 font-bold">
+                  <span>Outstanding Balance:</span>
+                  <span className="font-mono text-rose-700 text-sm font-black">
+                    {formatLKR(Math.max(0, parseFloat(paymentModalOrder.total_amount_lkr) - parseFloat(paymentModalOrder.paid_amount_lkr || "0")).toFixed(2))}
+                  </span>
                 </div>
               </div>
 
-              {/* Partner Selection: Janitha, Melanka, Lalitha, Thakshila */}
               <div>
-                <label className="block text-[11px] font-bold text-slate-700 mb-1.5">
-                  Who took the payment? <span className="text-rose-500">*</span>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                  Payment Amount to Collect (LKR) <span className="text-rose-500">*</span>
                 </label>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {PARTNERS.map((partner) => (
-                    <button
-                      key={partner}
-                      type="button"
-                      onClick={() => setSelectedCollector(partner)}
-                      className={`py-2 px-3 rounded-lg border text-xs font-bold transition-all cursor-pointer flex items-center justify-between ${
-                        selectedCollector === partner
-                          ? "bg-slate-900 text-white border-slate-900 shadow-sm"
-                          : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
-                      }`}
-                    >
-                      <span>{partner}</span>
-                      {selectedCollector === partner && (
-                        <Check className="w-3.5 h-3.5 text-emerald-400" />
-                      )}
-                    </button>
-                  ))}
-                </div>
+                <input
+                  type="number"
+                  step="0.01"
+                  required
+                  min="0.01"
+                  value={paymentAmount}
+                  onChange={(e) => setPaymentAmount(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono font-bold text-sm focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                />
               </div>
 
-              {/* Payment Method */}
               <div>
                 <label className="block text-[11px] font-bold text-slate-700 mb-1">
                   Payment Method
@@ -778,33 +1146,294 @@ export default function OrdersPage() {
                 <select
                   value={selectedMethod}
                   onChange={(e) => setSelectedMethod(e.target.value)}
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-xs font-semibold focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg font-medium focus:ring-2 focus:ring-blue-500 focus:outline-none bg-white"
                 >
-                  <option value="Commercial Bank Transfer">Commercial Bank Transfer</option>
-                  <option value="Cash on Hand">Cash on Hand</option>
-                  <option value="Online / Card Payment">Online / Card Payment</option>
+                  <option value="Bank Transfer">Bank Transfer</option>
+                  <option value="Cash">Cash</option>
+                  <option value="Online">Online</option>
                 </select>
               </div>
 
-              {/* Action Buttons */}
-              <div className="pt-2 flex items-center space-x-2">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                  Collected By (Partner)
+                </label>
+                <select
+                  value={selectedCollector}
+                  onChange={(e) => setSelectedCollector(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg font-medium focus:ring-2 focus:ring-blue-500 focus:outline-none bg-white"
+                >
+                  {PARTNERS.map((p) => (
+                    <option key={p} value={p}>
+                      {p}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex justify-end space-x-2 pt-2">
                 <button
                   type="button"
                   onClick={() => setPaymentModalOrder(null)}
-                  className="flex-1 py-2 px-3 border border-slate-300 text-slate-700 font-semibold rounded-lg hover:bg-slate-50 transition-colors cursor-pointer"
+                  className="px-4 py-2 border border-slate-300 rounded-lg font-semibold cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={updatingId === paymentModalOrder.id}
-                  className="flex-1 py-2 px-3 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-lg shadow-sm transition-all cursor-pointer flex items-center justify-center space-x-1"
+                  className="px-5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg font-bold cursor-pointer disabled:opacity-50"
                 >
-                  <Check className="w-3.5 h-3.5" />
-                  <span>Confirm Received</span>
+                  {updatingId === paymentModalOrder.id ? "Recording..." : "Record Payment Receipt"}
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Order Technical Review & Final Pricing */}
+      {selectedReviewOrder && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/70 backdrop-blur-sm p-4 animate-in fade-in">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-2xl overflow-hidden flex flex-col max-h-[90vh]">
+            <div className="bg-slate-900 px-6 py-4 text-white flex items-center justify-between shrink-0">
+              <div className="flex items-center space-x-3">
+                <div className={`p-2 rounded-xl text-white ${
+                  selectedReviewOrder.order_type === "PCB_PRINTING" ? "bg-emerald-600" : "bg-blue-600"
+                }`}>
+                  {selectedReviewOrder.order_type === "PCB_PRINTING" ? <Cpu className="w-5 h-5" /> : <Layers className="w-5 h-5" />}
+                </div>
+                <div>
+                  <h3 className="text-base font-bold">
+                    Order Review: {selectedReviewOrder.order_number}
+                  </h3>
+                  <p className="text-xs text-slate-400">
+                    {selectedReviewOrder.order_type === "PCB_PRINTING" ? "Single-Sided CNC PCB Milling" : "FDM 3D Printing"} • Customer: {selectedReviewOrder.customer_name}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedReviewOrder(null)}
+                className="text-slate-400 hover:text-white p-1 rounded-lg cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-6 overflow-y-auto space-y-5 text-xs text-slate-800">
+              {/* Technical Specifications Section */}
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
+                <span className="text-[11px] font-bold text-slate-700 uppercase tracking-wider block">
+                  Technical Specifications & Manufacturing Data
+                </span>
+
+                {selectedReviewOrder.order_type === "PCB_PRINTING" ? (
+                  <div className="grid grid-cols-2 gap-3 text-xs">
+                    <div>
+                      <span className="text-slate-500 block">Board Name:</span>
+                      <strong className="text-slate-900">{selectedReviewOrder.technical_details?.board_name || selectedReviewOrder.items[0]?.title}</strong>
+                    </div>
+                    <div>
+                      <span className="text-slate-500 block">Manufacturing Type:</span>
+                      <strong className="text-emerald-700">Single-Sided CNC Copper-Clad Board Milling (1 Layer)</strong>
+                    </div>
+                    <div>
+                      <span className="text-slate-500 block">Board Dimensions:</span>
+                      <strong className="font-mono text-slate-900">
+                        {selectedReviewOrder.technical_details?.width_mm || 50} × {selectedReviewOrder.technical_details?.length_mm || 50} mm (FR4 1.6mm)
+                      </strong>
+                    </div>
+                    <div>
+                      <span className="text-slate-500 block">Calculated Milling Area:</span>
+                      <strong className="font-mono text-emerald-800 font-bold">
+                        {selectedReviewOrder.technical_details?.milling_area_cm2 || selectedReviewOrder.technical_details?.area_cm2 || 25} cm²
+                      </strong>
+                    </div>
+                    <div>
+                      <span className="text-slate-500 block">Configured Milling Rate:</span>
+                      <strong className="font-mono text-slate-900">
+                        {selectedReviewOrder.technical_details?.rate_per_cm2_lkr || "15.00"} LKR / cm²
+                      </strong>
+                    </div>
+                    <div>
+                      <span className="text-slate-500 block">Board Quantity:</span>
+                      <strong className="font-mono text-slate-900">{selectedReviewOrder.items[0]?.quantity || 1} pcs</strong>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 gap-3 text-xs">
+                    <div>
+                      <span className="text-slate-500 block">Model File Name:</span>
+                      <strong className="text-slate-900">{selectedReviewOrder.technical_details?.filename || selectedReviewOrder.items[0]?.title}</strong>
+                    </div>
+                    <div>
+                      <span className="text-slate-500 block">Selected Material & Color:</span>
+                      <strong className="text-blue-800">
+                        {selectedReviewOrder.technical_details?.material || selectedReviewOrder.items[0]?.material || "PLA+"} ({selectedReviewOrder.technical_details?.color || "Default"})
+                      </strong>
+                    </div>
+                    <div>
+                      <span className="text-slate-500 block">Model Bounding Dimensions:</span>
+                      <strong className="font-mono text-slate-900">
+                        {selectedReviewOrder.technical_details?.width_mm || "-"} × {selectedReviewOrder.technical_details?.depth_mm || "-"} × {selectedReviewOrder.technical_details?.height_mm || "-"} mm
+                      </strong>
+                    </div>
+                    <div>
+                      <span className="text-slate-500 block">Filament Consumption:</span>
+                      <strong className="font-mono text-blue-900">
+                        {selectedReviewOrder.technical_details?.filament_grams || selectedReviewOrder.items[0]?.filament_grams || "-"} g
+                      </strong>
+                    </div>
+                    <div>
+                      <span className="text-slate-500 block">Estimated Printing Duration:</span>
+                      <strong className="font-mono text-slate-900">
+                        {selectedReviewOrder.technical_details?.print_hours ? `${selectedReviewOrder.technical_details.print_hours} hrs` : (selectedReviewOrder.technical_details?.estimated_duration_formatted || "-")}
+                      </strong>
+                    </div>
+                    <div>
+                      <span className="text-slate-500 block">Quantity:</span>
+                      <strong className="font-mono text-slate-900">{selectedReviewOrder.items[0]?.quantity || 1} pcs</strong>
+                    </div>
+                  </div>
+                )}
+
+                {selectedReviewOrder.notes && (
+                  <div className="mt-2 pt-2 border-t border-slate-200">
+                    <span className="text-slate-500 text-[11px] block font-medium">Customer Notes / Requirements:</span>
+                    <p className="text-slate-700 italic">{selectedReviewOrder.notes}</p>
+                  </div>
+                )}
+              </div>
+
+              {/* Pricing & Revision Section */}
+              <div className="border border-slate-200 rounded-xl p-4 space-y-4">
+                <div className="flex justify-between items-center border-b border-slate-100 pb-3">
+                  <div>
+                    <span className="text-[10px] text-slate-500 uppercase font-bold tracking-wider block">Estimated Price</span>
+                    <span className="font-mono font-bold text-slate-600 text-sm">
+                      {formatLKR(selectedReviewOrder.estimated_amount_lkr || selectedReviewOrder.total_amount_lkr)}
+                    </span>
+                  </div>
+
+                  <div className="text-right">
+                    <span className="text-[10px] text-slate-500 uppercase font-bold tracking-wider block">Current Agreed / Final Price</span>
+                    <span className="font-mono font-black text-emerald-800 text-base">
+                      {formatLKR(selectedReviewOrder.final_amount_lkr || selectedReviewOrder.total_amount_lkr)}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Price Revisions History */}
+                {selectedReviewOrder.price_revisions && selectedReviewOrder.price_revisions.length > 0 && (
+                  <div>
+                    <span className="text-[11px] font-bold text-slate-700 block mb-1">Previous Price Revisions:</span>
+                    <div className="space-y-1.5">
+                      {selectedReviewOrder.price_revisions.map((rev: any, idx: number) => (
+                        <div key={idx} className="p-2 bg-slate-50 border border-slate-200 rounded text-[11px] flex justify-between items-center">
+                          <div>
+                            <span className="font-semibold text-slate-800">Revision #{rev.revision_number || idx + 1}:</span>{" "}
+                            <span className="text-slate-600">{rev.notes || "Revised by founder"}</span>
+                            <span className="text-[10px] text-slate-400 ml-2">by {rev.revised_by || "Founder"}</span>
+                          </div>
+                          <span className="font-mono font-bold text-emerald-800">{formatLKR(rev.revised_amount_lkr)}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Revise Price Form (Founders Only) */}
+                <form onSubmit={handleReviseOrderPrice} className="space-y-3 pt-2">
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                        Revise Price (LKR)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        required
+                        value={orderRevisedAmount}
+                        onChange={(e) => setOrderRevisedAmount(e.target.value)}
+                        className="w-full px-3 py-1.5 border border-slate-300 rounded-lg font-mono font-bold text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                        Revision Notes / Reason
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="e.g. Additional toolpath time for deep slots"
+                        value={orderRevisionNotes}
+                        onChange={(e) => setOrderRevisionNotes(e.target.value)}
+                        className="w-full px-3 py-1.5 border border-slate-300 rounded-lg text-xs"
+                      />
+                    </div>
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={orderRevisionSubmitting}
+                    className="px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-bold transition cursor-pointer disabled:opacity-50"
+                  >
+                    {orderRevisionSubmitting ? "Saving Revision..." : "Update Revised Price"}
+                  </button>
+                </form>
+              </div>
+
+              {/* Official Invoice Status / Issuance */}
+              <div className="p-4 bg-emerald-50/60 border border-emerald-200 rounded-xl flex items-center justify-between">
+                <div>
+                  <span className="font-bold text-emerald-950 text-xs block">Official Invoice Status</span>
+                  {selectedReviewOrder.invoice_id ? (
+                    <span className="text-[11px] text-emerald-800 font-mono font-bold">
+                      Issued: {selectedReviewOrder.invoice?.invoice_number || selectedReviewOrder.invoice_id}
+                    </span>
+                  ) : (
+                    <span className="text-[11px] text-slate-600">
+                      No final invoice issued yet. Customer submitted quotation estimate.
+                    </span>
+                  )}
+                </div>
+
+                <div>
+                  {!selectedReviewOrder.invoice_id ? (
+                    <button
+                      type="button"
+                      onClick={() => handleGenerateOrderInvoice(selectedReviewOrder.id)}
+                      className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg font-bold text-xs shadow-xs transition cursor-pointer"
+                    >
+                      Issue Final Invoice
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (selectedReviewOrder.invoice) {
+                          setViewInvoice(selectedReviewOrder.invoice);
+                        } else {
+                          fetchAllData();
+                        }
+                      }}
+                      className="px-3 py-1.5 bg-slate-900 text-white rounded-lg font-bold text-xs cursor-pointer"
+                    >
+                      View Invoice Document
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="p-4 bg-slate-50 border-t border-slate-200 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setSelectedReviewOrder(null)}
+                className="px-4 py-2 border border-slate-300 text-slate-700 hover:bg-slate-100 rounded-lg text-xs font-bold cursor-pointer"
+              >
+                Close Review
+              </button>
+            </div>
           </div>
         </div>
       )}

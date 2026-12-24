@@ -1,10 +1,12 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import Link from "next/link";
 import { Sidebar } from "@/components/layout/sidebar";
 import { Header } from "@/components/layout/header";
 import { STLViewer } from "@/components/3d/stl-viewer";
 import { formatLKR } from "@/lib/utils";
+import { getStoredUser, getStoredToken, isFounder, AuthUser } from "@/lib/auth";
 import {
   Layers,
   UploadCloud,
@@ -27,6 +29,7 @@ import {
   X,
   Plus,
   Minus,
+  Info,
 } from "lucide-react";
 
 interface DimensionsMM {
@@ -138,6 +141,7 @@ export default function SlicingStudioPage() {
   const [activeOrder, setActiveOrder] = useState<Order | null>(null);
   const [commercialLoading, setCommercialLoading] = useState(false);
   const [copiedNotification, setCopiedNotification] = useState(false);
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
 
   // Form Fields for Quote / Order
   const [customerName, setCustomerName] = useState("");
@@ -146,28 +150,18 @@ export default function SlicingStudioPage() {
   const [orderQuantity, setOrderQuantity] = useState(1);
   const [commercialNotes, setCommercialNotes] = useState("");
 
-  // Authenticate helper with automatic recovery from stale/switched tokens
-  const getAuthToken = async (forceRefresh: boolean = false): Promise<string> => {
-    let token = typeof window !== "undefined" && !forceRefresh ? localStorage.getItem("token") : null;
-    if (!token) {
-      try {
-        const loginRes = await fetch("/api/v1/auth/login", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ email: "janitha@visioncraft.lk", password: "Password123!" }),
-        });
-        if (loginRes.ok) {
-          const data = await loginRes.json();
-          token = data.access_token as string;
-          if (typeof window !== "undefined") {
-            localStorage.setItem("token", token);
-          }
-        }
-      } catch (err) {
-        console.warn("Backend auth fetch failed:", err);
-      }
+  useEffect(() => {
+    const user = getStoredUser();
+    setCurrentUser(user);
+    if (user) {
+      setCustomerName(user.full_name || "");
+      setCustomerEmail(user.email || "");
+      if (user.phone) setCustomerPhone(user.phone);
     }
-    return token || "";
+  }, []);
+
+  const getAuthToken = async (): Promise<string> => {
+    return getStoredToken() || "";
   };
 
   // Process an incoming file from picker or drag-and-drop
@@ -231,21 +225,14 @@ export default function SlicingStudioPage() {
       formData.append("material", material);
       formData.append("rate_per_gram", ratePerGram);
 
+      const headers: Record<string, string> = {};
+      if (token) headers["Authorization"] = `Bearer ${token}`;
+
       let res = await fetch("/api/v1/3d-printing/upload-and-slice", {
         method: "POST",
-        headers: { Authorization: `Bearer ${token}` },
+        headers,
         body: formData,
       });
-
-      // If token is invalid or from a different environment (e.g. SQLite vs Docker PostgreSQL), re-auth and retry
-      if (res.status === 401) {
-        token = await getAuthToken(true);
-        res = await fetch("/api/v1/3d-printing/upload-and-slice", {
-          method: "POST",
-          headers: { Authorization: `Bearer ${token}` },
-          body: formData,
-        });
-      }
 
       if (!res.ok) {
         let errorMsg = `Server error (${res.status})`;
@@ -275,25 +262,16 @@ export default function SlicingStudioPage() {
 
     try {
       let token = await getAuthToken();
+      const headers: Record<string, string> = {};
+      if (token) headers["Authorization"] = `Bearer ${token}`;
+
       let res = await fetch(
         `/api/v1/3d-printing/sample-cube?size_mm=20.0&layer_height=${layerHeight}&infill_percentage=${infillPercentage}&material=${material}&rate_per_gram=${ratePerGram}`,
         {
           method: "POST",
-          headers: { Authorization: `Bearer ${token}` },
+          headers,
         }
       );
-
-      // If token is invalid or from a different environment, re-auth and retry
-      if (res.status === 401) {
-        token = await getAuthToken(true);
-        res = await fetch(
-          `/api/v1/3d-printing/sample-cube?size_mm=20.0&layer_height=${layerHeight}&infill_percentage=${infillPercentage}&material=${material}&rate_per_gram=${ratePerGram}`,
-          {
-            method: "POST",
-            headers: { Authorization: `Bearer ${token}` },
-          }
-        );
-      }
 
       if (!res.ok) {
         let errorMsg = `Server error (${res.status})`;
@@ -328,36 +306,27 @@ export default function SlicingStudioPage() {
       let token = await getAuthToken();
       const payload = {
         slicing_job_id: slicingResult.job_id,
-        customer_name: customerName.trim() || "Prospective Client",
+        customer_name: customerName.trim() || (currentUser?.full_name ?? "Prospective Client"),
         customer_phone: customerPhone.trim() || undefined,
-        customer_email: customerEmail.trim() || undefined,
+        customer_email: customerEmail.trim() || (currentUser?.email ?? undefined),
         quantity: Number(orderQuantity) || 1,
         notes: commercialNotes.trim() || undefined,
-        created_by_partner: currentPartner,
+        created_by_partner: isFounder(currentUser) ? currentPartner : "Website Slicer Request",
       };
+
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (token) headers["Authorization"] = `Bearer ${token}`;
 
       let res = await fetch("/api/v1/commercial/quotations/from-slice", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
+        headers,
         body: JSON.stringify(payload),
       });
 
-      if (res.status === 401) {
-        token = await getAuthToken(true);
-        res = await fetch("/api/v1/commercial/quotations/from-slice", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify(payload),
-        });
-      }
-
       if (!res.ok) {
+        if (res.status === 401) {
+          throw new Error("Please sign in or register to submit and save your quotation request.");
+        }
         const text = await res.text();
         throw new Error(text || "Failed to create quotation.");
       }
@@ -387,39 +356,31 @@ export default function SlicingStudioPage() {
       let token = await getAuthToken();
       const payload = {
         slicing_job_id: slicingResult.job_id,
-        customer_name: customerName.trim() || "Walk-in Customer",
+        customer_name: customerName.trim() || (currentUser?.full_name ?? "Walk-in Customer"),
         customer_phone: customerPhone.trim() || undefined,
-        customer_email: customerEmail.trim() || undefined,
+        customer_email: customerEmail.trim() || (currentUser?.email ?? undefined),
         quantity: Number(orderQuantity) || 1,
         notes: commercialNotes.trim() || undefined,
         assigned_partner: currentPartner,
         payment_status: "UNPAID",
       };
 
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+      };
+      if (token) {
+        headers["Authorization"] = `Bearer ${token}`;
+      }
+
       let res = await fetch("/api/v1/commercial/orders/from-slice", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
+        headers,
         body: JSON.stringify(payload),
       });
 
-      if (res.status === 401) {
-        token = await getAuthToken(true);
-        res = await fetch("/api/v1/commercial/orders/from-slice", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify(payload),
-        });
-      }
-
       if (!res.ok) {
         const text = await res.text();
-        throw new Error(text || "Failed to add to active order.");
+        throw new Error(text || "Failed to submit print order.");
       }
 
       const order: Order = await res.json();
@@ -777,17 +738,17 @@ _VisionCraft Engineering Solutions, Colombo, Sri Lanka_`;
                   </div>
 
                   {/* Commercial Actions: Get Quotation & Add to Order */}
-                  <div className="pt-2 border-t border-slate-200/80 grid grid-cols-2 gap-2">
+                  <div className="pt-2 border-t border-slate-200/80 flex gap-2">
                     <button
                       type="button"
                       onClick={() => {
                         setOrderQuantity(1);
                         setIsQuoteModalOpen(true);
                       }}
-                      className="py-2.5 px-3 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-bold flex items-center justify-center space-x-1.5 shadow-sm transition-all cursor-pointer"
+                      className="flex-1 py-2.5 px-3 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-bold flex items-center justify-center space-x-1.5 shadow-sm transition-all cursor-pointer"
                     >
                       <FileText className="w-4 h-4 text-blue-100" />
-                      <span>Get Quotation</span>
+                      <span>Get Estimate Quotation</span>
                     </button>
 
                     <button
@@ -799,7 +760,7 @@ _VisionCraft Engineering Solutions, Colombo, Sri Lanka_`;
                       className="py-2.5 px-3 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-bold flex items-center justify-center space-x-1.5 shadow-sm transition-all cursor-pointer"
                     >
                       <ShoppingBag className="w-4 h-4 text-emerald-400" />
-                      <span>Add to Order</span>
+                      <span>Place 3D Print Order</span>
                     </button>
                   </div>
                 </div>
@@ -843,6 +804,25 @@ _VisionCraft Engineering Solutions, Colombo, Sri Lanka_`;
             </div>
 
             <form onSubmit={handleCreateQuotation} className="p-5 space-y-4 text-xs">
+              {/* Mandatory Estimate Warning */}
+              <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-lg text-amber-800 text-[11px] flex items-start space-x-2">
+                <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                <span>
+                  <strong>Notice:</strong> This quotation is an initial estimate. Final pricing may be revised after technical toolpath and geometry review.
+                </span>
+              </div>
+
+              {!currentUser && (
+                <div className="p-2.5 bg-blue-50 border border-blue-200 rounded-lg text-blue-800 text-[11px] flex items-center justify-between">
+                  <span>Track this quote & final invoices in the portal:</span>
+                  <div className="flex items-center space-x-2 font-bold shrink-0">
+                    <Link href="/login" className="text-blue-700 underline">Sign In</Link>
+                    <span>•</span>
+                    <Link href="/register" className="text-blue-700 underline">Register</Link>
+                  </div>
+                </div>
+              )}
+
               {/* Sliced Model Summary Pill */}
               <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 flex items-center justify-between">
                 <div>
@@ -1049,17 +1029,31 @@ _VisionCraft Engineering Solutions, Colombo, Sri Lanka_`;
                   />
                 </div>
 
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                    Contact Phone / WhatsApp
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="+94 77 ..."
-                    value={customerPhone}
-                    onChange={(e) => setCustomerPhone(e.target.value)}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs focus:ring-2 focus:ring-emerald-500 focus:outline-none"
-                  />
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      Contact Phone / WhatsApp
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="+94 77 ..."
+                      value={customerPhone}
+                      onChange={(e) => setCustomerPhone(e.target.value)}
+                      className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                      Email Address
+                    </label>
+                    <input
+                      type="email"
+                      placeholder="client@email.com"
+                      value={customerEmail}
+                      onChange={(e) => setCustomerEmail(e.target.value)}
+                      className="w-full px-3 py-2 border border-slate-300 rounded-lg text-xs focus:ring-2 focus:ring-emerald-500 focus:outline-none"
+                    />
+                  </div>
                 </div>
 
                 {/* Quantity */}
@@ -1332,33 +1326,101 @@ _VisionCraft Engineering Solutions, Colombo, Sri Lanka_`;
       )}
 
       {/* ========================================================================= */}
-      {/* 4. Toast: Active Order Confirmation */}
+      {/* 4. Modal / Toast: Active Order Confirmation */}
       {/* ========================================================================= */}
       {activeOrder && (
-        <div className="fixed bottom-5 right-5 z-50 bg-slate-900 text-white rounded-2xl p-4 shadow-2xl border border-slate-800 max-w-sm animate-in slide-in-from-bottom-5">
-          <div className="flex items-start justify-between">
-            <div className="flex items-center space-x-2.5">
-              <div className="p-2 rounded-xl bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
-                <CheckCircle2 className="w-5 h-5" />
-              </div>
-              <div>
-                <h4 className="text-xs font-bold">Order Queued Successfully!</h4>
-                <div className="text-sm font-extrabold font-mono text-emerald-400 mt-0.5">
-                  {activeOrder.order_number}
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4 animate-in fade-in">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden flex flex-col">
+            <div className="bg-slate-900 px-5 py-4 text-white flex items-center justify-between">
+              <div className="flex items-center space-x-2.5">
+                <div className="p-1.5 rounded-lg bg-emerald-600/30 text-emerald-400 border border-emerald-500/30">
+                  <CheckCircle2 className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold tracking-tight">Order Request Received</h3>
+                  <p className="text-[11px] text-slate-400">3D Printing Service Pipeline</p>
                 </div>
               </div>
+              <button
+                type="button"
+                onClick={() => setActiveOrder(null)}
+                className="text-slate-400 hover:text-white p-1 rounded-lg transition-colors cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => setActiveOrder(null)}
-              className="text-slate-400 hover:text-white p-1"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-          <div className="mt-3 pt-2 border-t border-slate-800 text-[11px] text-slate-300 flex justify-between items-center">
-            <span>Customer: <strong className="text-white">{activeOrder.customer_name}</strong></span>
-            <span className="font-mono font-bold text-white">{formatLKR(activeOrder.total_amount_lkr)}</span>
+
+            <div className="p-5 space-y-4 text-xs">
+              <div className="text-center py-2">
+                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block">
+                  Order Reference Number
+                </span>
+                <span className="text-2xl font-black font-mono text-emerald-600 block mt-1">
+                  {activeOrder.order_number}
+                </span>
+                <span className="text-[11px] text-slate-500 mt-1 block">
+                  Estimated Total: <strong>{formatLKR(activeOrder.total_amount_lkr)}</strong>
+                </span>
+              </div>
+
+              {!currentUser && (
+                <div className="p-3 bg-blue-50 border border-blue-200 rounded-xl text-blue-900 text-xs space-y-2">
+                  <p className="font-semibold text-blue-950">📋 Notice for Guest Customers:</p>
+                  <p className="text-[11px] text-blue-800 leading-relaxed">
+                    Our team will verify slicing geometry, estimated filament mass, and print duration before issuing your final invoice.
+                  </p>
+                  <p className="text-[11px] text-blue-800 leading-relaxed">
+                    You can track your order using reference <strong>{activeOrder.order_number}</strong>. We encourage you to create an account to view real-time production updates, revisions, and invoices.
+                  </p>
+                  <div className="pt-1">
+                    <Link
+                      href="/register"
+                      className="inline-flex items-center px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-bold transition-all shadow-sm"
+                    >
+                      Create Account to Track Order
+                    </Link>
+                  </div>
+                </div>
+              )}
+
+              {currentUser && !isFounder(currentUser) && (
+                <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-900 text-xs">
+                  <p className="font-semibold text-emerald-950">Your order has been queued!</p>
+                  <p className="text-[11px] text-emerald-800 mt-1">
+                    You can monitor its status, revisions, and download invoices directly from your Customer Portal.
+                  </p>
+                  <div className="mt-2.5">
+                    <Link
+                      href="/portal"
+                      className="inline-flex items-center px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold transition-all"
+                    >
+                      Open Customer Portal
+                    </Link>
+                  </div>
+                </div>
+              )}
+
+              {isFounder(currentUser) && (
+                <div className="flex justify-end pt-2">
+                  <Link
+                    href="/orders"
+                    className="inline-flex items-center space-x-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg font-bold"
+                  >
+                    <span>View in Orders Dashboard</span>
+                  </Link>
+                </div>
+              )}
+
+              <div className="flex justify-end pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setActiveOrder(null)}
+                  className="px-5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg font-bold cursor-pointer"
+                >
+                  Done
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}

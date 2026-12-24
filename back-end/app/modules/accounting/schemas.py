@@ -53,3 +53,20 @@ class JournalEntryResponse(BaseModel):
 
 class ReversalRequest(BaseModel):
     reason: str
+
+
+class IncomeExpenseBreakdown(BaseModel):
+    category: str
+    amount_lkr: Decimal
+
+
+class IncomeExpensesResponse(BaseModel):
+    period: str  # daily, weekly, monthly, custom
+    start_date: date
+    end_date: date
+    total_income_lkr: Decimal
+    total_expenses_lkr: Decimal
+    net_amount_lkr: Decimal
+    income_breakdown: List[IncomeExpenseBreakdown] = []
+    expense_breakdown: List[IncomeExpenseBreakdown] = []
+

@@ -17,6 +17,7 @@ from app.modules.system.middleware import ResourceProfilingMiddleware
 from app.core.database import engine, Base
 import app.modules.printing_3d.models
 import app.modules.commercial.models
+import app.modules.founders.models
 
 # Setup structured logging
 setup_logging()
@@ -34,6 +35,8 @@ async def lifespan(app: FastAPI):
             inspector = inspect(sync_conn)
             if "orders" in inspector.get_table_names():
                 cols = [c["name"] for c in inspector.get_columns("orders")]
+                if "order_type" not in cols:
+                    sync_conn.execute(text("ALTER TABLE orders ADD COLUMN order_type VARCHAR(50) DEFAULT '3D_PRINTING'"))
                 if "payment_status" not in cols:
                     sync_conn.execute(text("ALTER TABLE orders ADD COLUMN payment_status VARCHAR(30) DEFAULT 'UNPAID'"))
                 if "paid_amount_lkr" not in cols:
@@ -44,10 +47,44 @@ async def lifespan(app: FastAPI):
                     sync_conn.execute(text("ALTER TABLE orders ADD COLUMN payment_collected_by VARCHAR(100)"))
                 if "paid_at" not in cols:
                     sync_conn.execute(text("ALTER TABLE orders ADD COLUMN paid_at TIMESTAMP"))
+                if "estimated_amount_lkr" not in cols:
+                    sync_conn.execute(text("ALTER TABLE orders ADD COLUMN estimated_amount_lkr NUMERIC(15, 2) DEFAULT 0.00"))
+                if "final_amount_lkr" not in cols:
+                    sync_conn.execute(text("ALTER TABLE orders ADD COLUMN final_amount_lkr NUMERIC(15, 2)"))
+                if "price_revision_notes" not in cols:
+                    sync_conn.execute(text("ALTER TABLE orders ADD COLUMN price_revision_notes TEXT"))
+                if "price_revisions" not in cols:
+                    sync_conn.execute(text("ALTER TABLE orders ADD COLUMN price_revisions JSON DEFAULT '[]'"))
+                if "technical_details" not in cols:
+                    sync_conn.execute(text("ALTER TABLE orders ADD COLUMN technical_details JSON DEFAULT '{}'"))
+                if "approved_by_partner" not in cols:
+                    sync_conn.execute(text("ALTER TABLE orders ADD COLUMN approved_by_partner VARCHAR(100)"))
+                if "invoice_id" not in cols:
+                    sync_conn.execute(text("ALTER TABLE orders ADD COLUMN invoice_id VARCHAR(36)"))
             if "users" in inspector.get_table_names():
                 cols = [c["name"] for c in inspector.get_columns("users")]
                 if "phone" not in cols:
                     sync_conn.execute(text("ALTER TABLE users ADD COLUMN phone VARCHAR(50)"))
+            if "quotations" in inspector.get_table_names():
+                cols = [c["name"] for c in inspector.get_columns("quotations")]
+                if "estimated_amount_lkr" not in cols:
+                    sync_conn.execute(text("ALTER TABLE quotations ADD COLUMN estimated_amount_lkr NUMERIC(15, 2) DEFAULT 0.00"))
+                if "final_amount_lkr" not in cols:
+                    sync_conn.execute(text("ALTER TABLE quotations ADD COLUMN final_amount_lkr NUMERIC(15, 2)"))
+                if "price_revision_notes" not in cols:
+                    sync_conn.execute(text("ALTER TABLE quotations ADD COLUMN price_revision_notes TEXT"))
+                if "price_revisions" not in cols:
+                    sync_conn.execute(text("ALTER TABLE quotations ADD COLUMN price_revisions JSON DEFAULT '[]'"))
+                if "technical_details" not in cols:
+                    sync_conn.execute(text("ALTER TABLE quotations ADD COLUMN technical_details JSON DEFAULT '{}'"))
+                if "approved_by_partner" not in cols:
+                    sync_conn.execute(text("ALTER TABLE quotations ADD COLUMN approved_by_partner VARCHAR(100)"))
+                if "estimate_notice" not in cols:
+                    sync_conn.execute(text("ALTER TABLE quotations ADD COLUMN estimate_notice TEXT DEFAULT 'Notice: This quotation is an initial estimate. The final price may change after engineering review.'"))
+            if "invoices" in inspector.get_table_names():
+                cols = [c["name"] for c in inspector.get_columns("invoices")]
+                if "order_id" not in cols:
+                    sync_conn.execute(text("ALTER TABLE invoices ADD COLUMN order_id VARCHAR(36)"))
         await conn.run_sync(_migrate_columns)
     try:
         from app.seed import seed_database

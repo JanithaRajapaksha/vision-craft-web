@@ -10,6 +10,7 @@ from app.seed import STANDARD_COA, PARTNERS, DEFAULT_PASSWORD
 from app.modules.accounting.models import Account
 from app.modules.auth.models import User, UserRole
 from app.modules.founders.models import Founder
+from app.modules.commercial.models import BusinessSetting
 from app.core.security import get_password_hash
 from decimal import Decimal
 
@@ -78,6 +79,15 @@ async def db_session():
                 payable_account_id=account_map[p["payable_code"]].id,
             )
             session.add(founder)
+
+        # Seed Business Setting for PCB Milling Rate
+        milling_setting = BusinessSetting(
+            key="pcb_milling_rate_per_cm2",
+            value="15.00",
+            description="CNC Single-Sided PCB Milling Rate in LKR per cm²",
+            updated_by="Janitha",
+        )
+        session.add(milling_setting)
 
         await session.commit()
         yield session

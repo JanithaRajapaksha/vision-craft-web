@@ -46,7 +46,7 @@ async def test_founder_personal_expense_and_reimbursement_lifecycle(async_client
     token = login_resp.json()["access_token"]
     headers = {"Authorization": f"Bearer {token}"}
 
-    # 1. Fetch Chart of Accounts to find category (5010 Filaments) and bank (1011 Commercial Bank)
+    # 1. Fetch Chart of Accounts to find category (5010 Filaments) and operating account (1011 Company Operating Account)
     coa_resp = await async_client.get("/api/v1/accounting/accounts", headers=headers)
     accounts = coa_resp.json()
     acc_map = {a["code"]: a["id"] for a in accounts}
@@ -84,7 +84,7 @@ async def test_founder_personal_expense_and_reimbursement_lifecycle(async_client
     thakshila = next(f for f in founders_resp.json() if f["display_name"] == "Thakshila")
     assert Decimal(str(thakshila["amount_due_reimbursement"])) == Decimal("12000.00")
 
-    # 4. Company reimburses Thakshila via Commercial Bank transfer
+    # 4. Company reimburses Thakshila via Bank transfer
     reimb_resp = await async_client.post(
         f"/api/v1/founders/expenses/{claim_id}/reimburse",
         headers=headers,
@@ -100,3 +100,31 @@ async def test_founder_personal_expense_and_reimbursement_lifecycle(async_client
     founders_resp2 = await async_client.get("/api/v1/founders", headers=headers)
     thakshila2 = next(f for f in founders_resp2.json() if f["display_name"] == "Thakshila")
     assert Decimal(str(thakshila2["amount_due_reimbursement"])) == Decimal("0.00")
+
+
+@pytest.mark.asyncio
+async def test_splitwise_founder_settlement_positions(async_client: AsyncClient):
+    # Log in as Janitha
+    login_resp = await async_client.post(
+        "/api/v1/auth/login",
+        json={"email": "janitha@visioncraft.lk", "password": "Password123!"},
+    )
+    assert login_resp.status_code == 200
+    token = login_resp.json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # Fetch initial settlement overview
+    settle_res = await async_client.get("/api/v1/founders/settlements", headers=headers)
+    assert settle_res.status_code == 200
+    data = settle_res.json()
+    assert len(data["positions"]) == 4
+    founder_names = {p["display_name"] for p in data["positions"]}
+    assert founder_names == {"Janitha", "Lalitha", "Thakshila", "Melanka"}
+
+    # Fetch Janitha's individual position
+    my_res = await async_client.get("/api/v1/founders/my-settlement", headers=headers)
+    assert my_res.status_code == 200
+    my_data = my_res.json()
+    assert my_data["display_name"] == "Janitha"
+    assert "status_label" in my_data
+

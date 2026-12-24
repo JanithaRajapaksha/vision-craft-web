@@ -34,7 +34,6 @@ async def upload_and_slice_stl(
     support_enabled: bool = Form(False),
     rate_per_gram: float = Form(25.0),
     db: Annotated[AsyncSession, Depends(get_db)] = None,
-    current_user: Annotated[User, Depends(get_current_user)] = None,
 ):
     """
     Upload an .STL file, slice it with FDM parameters, and calculate estimated price
@@ -173,7 +172,6 @@ async def generate_and_slice_sample_cube(
     material: str = "PLA+",
     rate_per_gram: float = 25.0,
     db: Annotated[AsyncSession, Depends(get_db)] = None,
-    current_user: Annotated[User, Depends(get_current_user)] = None,
 ):
     """
     Generate and slice a standard 20mm calibration cube STL directly on the server.

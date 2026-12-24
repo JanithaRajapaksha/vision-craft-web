@@ -4,7 +4,7 @@ import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
-import { getStoredUser, getStoredToken, clearAuthSession, AuthUser } from "@/lib/auth";
+import { getStoredUser, getStoredToken, clearAuthSession, AuthUser, isFounder } from "@/lib/auth";
 import { formatLKR } from "@/lib/utils";
 import {
   FileText,
@@ -18,13 +18,15 @@ import {
   CheckCircle2,
   AlertCircle,
   Truck,
-  MessageCircle,
-  ExternalLink,
   RefreshCw,
   Phone,
   Mail,
   ShieldCheck,
   X,
+  Printer,
+  Receipt,
+  Download,
+  Check,
 } from "lucide-react";
 
 interface QuotationItem {
@@ -36,15 +38,39 @@ interface QuotationItem {
   total_price_lkr: string;
 }
 
+interface CustomerInvoice {
+  id: string;
+  invoice_number: string;
+  quotation_id: string;
+  customer_name: string;
+  customer_phone?: string;
+  customer_email?: string;
+  subtotal_lkr: string;
+  discount_lkr: string;
+  total_amount_lkr: string;
+  status: string;
+  issue_date: string;
+  due_date: string;
+  notes?: string;
+  created_by_partner: string;
+  created_at: string;
+}
+
 interface CustomerQuotation {
   id: string;
   quotation_number: string;
   status: string;
+  subtotal_lkr: string;
   total_amount_lkr: string;
+  estimated_amount_lkr?: string;
+  final_amount_lkr?: string;
+  price_revision_notes?: string;
+  estimate_notice?: string;
   valid_until: string;
   notes?: string;
   created_at: string;
   items: QuotationItem[];
+  invoice?: CustomerInvoice;
 }
 
 interface OrderItem {
@@ -70,11 +96,15 @@ interface CustomerOrder {
 export default function CustomerPortalPage() {
   const router = useRouter();
   const [user, setUser] = useState<AuthUser | null>(null);
-  const [activeTab, setActiveTab] = useState<"quotations" | "orders" | "profile">("quotations");
+  const [activeTab, setActiveTab] = useState<"quotations" | "invoices" | "orders" | "profile">("quotations");
 
   const [quotations, setQuotations] = useState<CustomerQuotation[]>([]);
   const [orders, setOrders] = useState<CustomerOrder[]>([]);
+  const [invoices, setInvoices] = useState<CustomerInvoice[]>([]);
   const [loading, setLoading] = useState(true);
+
+  // Invoice Inspection Modal
+  const [selectedInvoice, setSelectedInvoice] = useState<CustomerInvoice | null>(null);
 
   // New Request Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -84,6 +114,7 @@ export default function CustomerPortalPage() {
   const [requestQuantity, setRequestQuantity] = useState(1);
   const [requestNotes, setRequestNotes] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
   const [submitFeedback, setSubmitFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
   useEffect(() => {
@@ -117,10 +148,59 @@ export default function CustomerPortalPage() {
         const oData = await ordersRes.json();
         setOrders(oData);
       }
+
+      // 3. Fetch Customer Invoices
+      const invoicesRes = await fetch("/api/v1/commercial/my-invoices", { headers });
+      if (invoicesRes.ok) {
+        const iData = await invoicesRes.json();
+        setInvoices(iData);
+      }
     } catch (err) {
       console.error("Failed to load customer records:", err);
     } finally {
       setLoading(false);
+    }
+  };
+
+  // Accept Initial Estimated Quotation to proceed to technical review
+  const handleAcceptEstimate = async (quotationId: string) => {
+    setActionLoadingId(quotationId);
+    try {
+      const token = getStoredToken();
+      const res = await fetch(`/api/v1/commercial/quotations/${quotationId}/accept-estimate`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) throw new Error("Failed to accept estimate.");
+      const updated = await res.json();
+      setQuotations((prev) => prev.map((q) => (q.id === quotationId ? updated : q)));
+    } catch (err: any) {
+      alert(err.message || "Could not accept estimate.");
+    } finally {
+      setActionLoadingId(null);
+    }
+  };
+
+  // Customer Approves Revised Price
+  const handleApproveRevisedPrice = async (quotationId: string) => {
+    setActionLoadingId(quotationId);
+    try {
+      const token = getStoredToken();
+      const res = await fetch(`/api/v1/commercial/quotations/${quotationId}/customer-confirm-revision`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ confirmed: true }),
+      });
+      if (!res.ok) throw new Error("Failed to approve revised price.");
+      const updated = await res.json();
+      setQuotations((prev) => prev.map((q) => (q.id === quotationId ? updated : q)));
+    } catch (err: any) {
+      alert(err.message || "Could not approve price.");
+    } finally {
+      setActionLoadingId(null);
     }
   };
 
@@ -155,7 +235,7 @@ export default function CustomerPortalPage() {
 
       setSubmitFeedback({
         type: "success",
-        text: "Your request has been submitted successfully! Our engineering team will review it and update your quotation.",
+        text: "Your request has been submitted successfully! Our engineering team will review it and calculate your initial quotation.",
       });
 
       // Clear form & refresh
@@ -193,56 +273,49 @@ export default function CustomerPortalPage() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col">
+    <div className="min-h-screen bg-slate-50 flex flex-col font-sans">
       {/* Top Header */}
       <header className="bg-slate-900 border-b border-slate-800 text-white sticky top-0 z-30">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
           <div className="flex items-center space-x-4">
             <Link href="/" className="flex items-center space-x-2.5">
-              <div className="w-9 h-9 rounded-lg bg-slate-800 border border-slate-700 p-1 flex items-center justify-center">
+              <div className="w-8 h-8 rounded-lg overflow-hidden bg-slate-800 flex items-center justify-center shrink-0 border border-slate-700 shadow-md">
                 <Image
                   src="/logo.jpg"
-                  alt="VisionCraft Logo"
-                  width={28}
-                  height={28}
-                  className="rounded object-contain"
+                  alt="VisionCraft"
+                  width={32}
+                  height={32}
+                  className="object-contain"
+                  priority
                 />
               </div>
-              <div>
-                <span className="font-bold text-base tracking-tight text-white block leading-none">
-                  Vision<span className="text-blue-500">Craft</span>
-                </span>
-                <span className="text-[10px] text-blue-400 font-medium block">Customer Portal</span>
-              </div>
+              <span className="font-bold text-base tracking-tight text-white">
+                VisionCraft
+              </span>
             </Link>
 
-            <div className="hidden md:flex items-center space-x-1 pl-6 border-l border-slate-800">
-              <Link
-                href="/3d-printing"
-                className="text-xs text-slate-300 hover:text-white px-3 py-1.5 rounded-md hover:bg-slate-800 transition flex items-center space-x-1.5"
-              >
-                <Layers className="w-3.5 h-3.5 text-blue-400" />
-                <span>3D Slicer & Calculator</span>
+            <nav className="hidden md:flex items-center space-x-1 pl-4 border-l border-slate-800 text-xs">
+              <Link href="/" className="text-slate-400 hover:text-white px-2.5 py-1.5 rounded-lg transition">
+                Home
               </Link>
-              <Link
-                href="/engineering"
-                className="text-xs text-slate-300 hover:text-white px-3 py-1.5 rounded-md hover:bg-slate-800 transition flex items-center space-x-1.5"
-              >
-                <Cpu className="w-3.5 h-3.5 text-emerald-400" />
-                <span>PCB Gerber Viewer</span>
+              <Link href="/3d-printing" className="text-slate-400 hover:text-white px-2.5 py-1.5 rounded-lg transition">
+                3D Printing
               </Link>
-            </div>
+              <Link href="/engineering" className="text-slate-400 hover:text-white px-2.5 py-1.5 rounded-lg transition">
+                PCB Printing
+              </Link>
+            </nav>
           </div>
 
           <div className="flex items-center space-x-3">
-            {user.role === "FOUNDER" || user.role === "SUPER_ADMIN" ? (
+            {isFounder(user) && (
               <Link
                 href="/admin"
                 className="text-xs font-semibold px-2.5 py-1 bg-amber-500/20 text-amber-300 border border-amber-500/30 rounded-full hover:bg-amber-500/30 transition"
               >
                 Executive Admin &rarr;
               </Link>
-            ) : null}
+            )}
 
             <div className="flex items-center space-x-2 bg-slate-800/80 px-3 py-1.5 rounded-lg border border-slate-700/60 text-xs">
               <div className="w-6 h-6 rounded-full bg-blue-600 text-white font-bold flex items-center justify-center text-[11px]">
@@ -253,7 +326,7 @@ export default function CustomerPortalPage() {
 
             <button
               onClick={handleSignOut}
-              className="p-1.5 text-slate-400 hover:text-rose-400 hover:bg-slate-800 rounded-lg transition"
+              className="p-1.5 text-slate-400 hover:text-rose-400 hover:bg-slate-800 rounded-lg transition cursor-pointer"
               title="Sign Out"
             >
               <LogOut className="w-4 h-4" />
@@ -276,14 +349,14 @@ export default function CustomerPortalPage() {
                 Welcome back, {user.full_name}
               </h1>
               <p className="text-slate-300 text-sm mt-1 max-w-xl">
-                Submit 3D models for automated slicing, track your custom enclosures and PCB prototyping jobs, or request engineering consultations.
+                Submit 3D models for automated slicing, track your CNC PCB printing jobs, review quotation estimates, and download official invoices.
               </p>
             </div>
 
             <div className="flex flex-wrap items-center gap-3">
               <button
                 onClick={() => setIsModalOpen(true)}
-                className="px-4 py-2.5 bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold rounded-xl shadow-md transition flex items-center space-x-2"
+                className="px-4 py-2.5 bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold rounded-xl shadow-md transition flex items-center space-x-2 cursor-pointer"
               >
                 <PlusCircle className="w-4 h-4" />
                 <span>Request Custom Quote</span>
@@ -300,36 +373,48 @@ export default function CustomerPortalPage() {
         </div>
 
         {/* Navigation Tabs */}
-        <div className="flex border-b border-slate-200 mb-6 space-x-8">
+        <div className="flex border-b border-slate-200 mb-6 space-x-6 overflow-x-auto text-xs sm:text-sm font-semibold">
           <button
             onClick={() => setActiveTab("quotations")}
-            className={`pb-4 text-sm font-semibold flex items-center space-x-2 transition border-b-2 ${
+            className={`pb-3.5 flex items-center space-x-2 transition border-b-2 cursor-pointer whitespace-nowrap ${
               activeTab === "quotations"
-                ? "border-blue-600 text-blue-600"
+                ? "border-blue-600 text-blue-600 font-bold"
                 : "border-transparent text-slate-500 hover:text-slate-800"
             }`}
           >
             <FileText className="w-4 h-4" />
-            <span>My Quotations & Inquiries ({quotations.length})</span>
+            <span>My Quotation Estimates ({quotations.length})</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab("invoices")}
+            className={`pb-3.5 flex items-center space-x-2 transition border-b-2 cursor-pointer whitespace-nowrap ${
+              activeTab === "invoices"
+                ? "border-blue-600 text-blue-600 font-bold"
+                : "border-transparent text-slate-500 hover:text-slate-800"
+            }`}
+          >
+            <Receipt className="w-4 h-4" />
+            <span>Official Invoices ({invoices.length})</span>
           </button>
 
           <button
             onClick={() => setActiveTab("orders")}
-            className={`pb-4 text-sm font-semibold flex items-center space-x-2 transition border-b-2 ${
+            className={`pb-3.5 flex items-center space-x-2 transition border-b-2 cursor-pointer whitespace-nowrap ${
               activeTab === "orders"
-                ? "border-blue-600 text-blue-600"
+                ? "border-blue-600 text-blue-600 font-bold"
                 : "border-transparent text-slate-500 hover:text-slate-800"
             }`}
           >
             <ShoppingBag className="w-4 h-4" />
-            <span>My Production Orders ({orders.length})</span>
+            <span>Production Orders ({orders.length})</span>
           </button>
 
           <button
             onClick={() => setActiveTab("profile")}
-            className={`pb-4 text-sm font-semibold flex items-center space-x-2 transition border-b-2 ${
+            className={`pb-3.5 flex items-center space-x-2 transition border-b-2 cursor-pointer whitespace-nowrap ${
               activeTab === "profile"
-                ? "border-blue-600 text-blue-600"
+                ? "border-blue-600 text-blue-600 font-bold"
                 : "border-transparent text-slate-500 hover:text-slate-800"
             }`}
           >
@@ -338,13 +423,15 @@ export default function CustomerPortalPage() {
           </button>
         </div>
 
-        {/* Tab 1: Quotations */}
+        {/* ========================================================================= */}
+        {/* Tab 1: Quotations (Estimated -> Technical Review -> Confirmed) */}
+        {/* ========================================================================= */}
         {activeTab === "quotations" && (
           <div>
             {loading ? (
               <div className="bg-white rounded-xl border border-slate-200 p-12 text-center text-slate-500">
                 <RefreshCw className="w-6 h-6 animate-spin mx-auto text-blue-500 mb-2" />
-                <span className="text-xs">Loading your quotations...</span>
+                <span className="text-xs">Loading quotation estimates...</span>
               </div>
             ) : quotations.length === 0 ? (
               <div className="bg-white rounded-xl border border-slate-200 p-12 text-center">
@@ -353,72 +440,253 @@ export default function CustomerPortalPage() {
                 </div>
                 <h3 className="text-base font-bold text-slate-800">No Quotations Yet</h3>
                 <p className="text-xs text-slate-500 max-w-md mx-auto mt-1 mb-6">
-                  You haven't requested any quotations yet. You can upload an STL model for instant slicing or request a custom quote for PCB and engineering projects.
+                  You haven't requested any quotations yet. Upload a 3D STL model for instant slicing or inspect a Gerber file for CNC PCB printing.
                 </p>
                 <button
                   onClick={() => setIsModalOpen(true)}
-                  className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold rounded-lg shadow-sm transition"
+                  className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold rounded-lg shadow-sm transition cursor-pointer"
                 >
                   Submit a Quotation Request
                 </button>
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {quotations.map((quote) => (
+                {quotations.map((quote) => {
+                  const isDraftOrPending = quote.status === "DRAFT" || quote.status === "PENDING_REVIEW";
+                  const isAccepted = quote.status === "ESTIMATE_ACCEPTED";
+                  const isPriceRevised = quote.status === "PRICE_REVISED";
+                  const isConfirmed = quote.status === "CONFIRMED";
+                  const isInvoiced = quote.status === "INVOICED" || Boolean(quote.invoice);
+
+                  return (
+                    <div
+                      key={quote.id}
+                      className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm hover:shadow-md transition flex flex-col justify-between"
+                    >
+                      <div>
+                        {/* Header: Number & Status Badge */}
+                        <div className="flex items-center justify-between mb-3">
+                          <span className="font-mono text-xs font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
+                            {quote.quotation_number}
+                          </span>
+                          <span
+                            className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                              isInvoiced
+                                ? "bg-emerald-100 text-emerald-800 border border-emerald-300"
+                                : isConfirmed
+                                ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                                : isPriceRevised
+                                ? "bg-amber-100 text-amber-800 border border-amber-300 animate-pulse"
+                                : isAccepted
+                                ? "bg-blue-100 text-blue-800 border border-blue-200"
+                                : "bg-slate-100 text-slate-700"
+                            }`}
+                          >
+                            {isInvoiced
+                              ? "OFFICIAL INVOICE ISSUED"
+                              : isConfirmed
+                              ? "PRICE AGREED"
+                              : isPriceRevised
+                              ? "PRICE REVISED (ACTION NEEDED)"
+                              : isAccepted
+                              ? "ESTIMATE ACCEPTED (IN REVIEW)"
+                              : "INITIAL ESTIMATE"}
+                          </span>
+                        </div>
+
+                        {/* Items Summary */}
+                        <div className="space-y-2 mb-3">
+                          {quote.items.map((item) => (
+                            <div key={item.id} className="text-xs">
+                              <span className="font-semibold text-slate-800 block">{item.title}</span>
+                              <div className="text-slate-500 text-[11px] flex items-center gap-3 mt-0.5">
+                                <span>Qty: {item.quantity}</span>
+                                <span>•</span>
+                                <span>Material: {item.material}</span>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+
+                        {/* Mandatory Estimate Notice */}
+                        <div className="p-2.5 bg-amber-50/70 border border-amber-200/80 rounded-lg text-amber-900 text-[11px] leading-relaxed mb-3">
+                          <span className="font-bold block text-amber-950">Notice:</span>
+                          {quote.estimate_notice || "This quotation is an initial estimate. The final price may change after technical toolpath and geometry review."}
+                        </div>
+
+                        {/* Price Revision Notice (If business adjusted final price) */}
+                        {isPriceRevised && (
+                          <div className="p-3 bg-blue-50 border border-blue-200 rounded-lg text-xs space-y-1.5 mb-3">
+                            <div className="flex items-center justify-between">
+                              <strong className="text-blue-900">Technical Review Complete</strong>
+                              <span className="font-mono font-bold text-blue-700">
+                                Revised Price: {formatLKR(quote.final_amount_lkr || quote.total_amount_lkr)}
+                              </span>
+                            </div>
+                            {quote.price_revision_notes && (
+                              <p className="text-[11px] text-blue-800 font-medium">
+                                Notes: {quote.price_revision_notes}
+                              </p>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Footer & Actions */}
+                      <div className="pt-3 border-t border-slate-100 space-y-2.5">
+                        <div className="flex items-center justify-between">
+                          <div>
+                            <span className="text-[10px] text-slate-400 block uppercase font-bold">
+                              {quote.final_amount_lkr ? "Final Agreed Price" : "Estimated Amount"}
+                            </span>
+                            <span className="font-mono text-base font-black text-slate-900">
+                              {formatLKR(quote.final_amount_lkr || quote.estimated_amount_lkr || quote.total_amount_lkr)}
+                            </span>
+                          </div>
+                          <span className="text-[10px] text-slate-400">
+                            {new Date(quote.created_at).toLocaleDateString()}
+                          </span>
+                        </div>
+
+                        {/* Workflow Action Buttons */}
+                        <div className="pt-1">
+                          {isDraftOrPending && (
+                            <button
+                              type="button"
+                              onClick={() => handleAcceptEstimate(quote.id)}
+                              disabled={actionLoadingId === quote.id}
+                              className="w-full py-2 px-3 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-bold transition shadow-xs cursor-pointer disabled:opacity-50 flex items-center justify-center space-x-1.5"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                              <span>{actionLoadingId === quote.id ? "Accepting..." : "Accept Estimate & Request Review"}</span>
+                            </button>
+                          )}
+
+                          {isPriceRevised && (
+                            <button
+                              type="button"
+                              onClick={() => handleApproveRevisedPrice(quote.id)}
+                              disabled={actionLoadingId === quote.id}
+                              className="w-full py-2 px-3 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold transition shadow-xs cursor-pointer disabled:opacity-50 flex items-center justify-center space-x-1.5"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              <span>{actionLoadingId === quote.id ? "Approving..." : "Approve Revised Final Price"}</span>
+                            </button>
+                          )}
+
+                          {isAccepted && (
+                            <div className="py-2 text-center text-[11px] font-semibold text-blue-700 bg-blue-50 rounded-lg border border-blue-100">
+                              Estimate accepted. Engineering team is verifying toolpaths & geometry.
+                            </div>
+                          )}
+
+                          {isConfirmed && !isInvoiced && (
+                            <div className="py-2 text-center text-[11px] font-semibold text-emerald-800 bg-emerald-50 rounded-lg border border-emerald-200">
+                              Final price agreed! Business is preparing your official invoice.
+                            </div>
+                          )}
+
+                          {isInvoiced && quote.invoice && (
+                            <button
+                              type="button"
+                              onClick={() => setSelectedInvoice(quote.invoice!)}
+                              className="w-full py-2 px-3 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold transition shadow-xs cursor-pointer flex items-center justify-center space-x-1.5"
+                            >
+                              <Receipt className="w-3.5 h-3.5" />
+                              <span>View Official Invoice ({quote.invoice.invoice_number})</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ========================================================================= */}
+        {/* Tab 2: Official Invoices */}
+        {/* ========================================================================= */}
+        {activeTab === "invoices" && (
+          <div>
+            {loading ? (
+              <div className="bg-white rounded-xl border border-slate-200 p-12 text-center text-slate-500">
+                <RefreshCw className="w-6 h-6 animate-spin mx-auto text-blue-500 mb-2" />
+                <span className="text-xs">Loading official invoices...</span>
+              </div>
+            ) : invoices.length === 0 ? (
+              <div className="bg-white rounded-xl border border-slate-200 p-12 text-center">
+                <div className="w-12 h-12 bg-emerald-50 text-emerald-600 rounded-full flex items-center justify-center mx-auto mb-3">
+                  <Receipt className="w-6 h-6" />
+                </div>
+                <h3 className="text-base font-bold text-slate-800">No Invoices Issued Yet</h3>
+                <p className="text-xs text-slate-500 max-w-md mx-auto mt-1 mb-6">
+                  Official final invoices are issued once quotation estimates and technical specifications are approved by both parties.
+                </p>
+                <button
+                  onClick={() => setActiveTab("quotations")}
+                  className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold rounded-lg shadow-sm transition cursor-pointer"
+                >
+                  View Quotations
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {invoices.map((inv) => (
                   <div
-                    key={quote.id}
+                    key={inv.id}
                     className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm hover:shadow-md transition flex flex-col justify-between"
                   >
                     <div>
                       <div className="flex items-center justify-between mb-3">
-                        <span className="font-mono text-xs font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">
-                          {quote.quotation_number}
+                        <span className="font-mono text-xs font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
+                          {inv.invoice_number}
                         </span>
                         <span
-                          className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${
-                            quote.status === "ACCEPTED"
-                              ? "bg-emerald-100 text-emerald-700"
-                              : quote.status === "SENT"
-                              ? "bg-blue-100 text-blue-700"
-                              : quote.status === "REJECTED"
-                              ? "bg-rose-100 text-rose-700"
-                              : "bg-slate-100 text-slate-700"
+                          className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                            inv.status === "PAID"
+                              ? "bg-emerald-100 text-emerald-800 border border-emerald-200"
+                              : "bg-amber-100 text-amber-800 border border-amber-200"
                           }`}
                         >
-                          {quote.status}
+                          {inv.status}
                         </span>
                       </div>
 
-                      <div className="space-y-2 mb-4">
-                        {quote.items.map((item) => (
-                          <div key={item.id} className="text-xs">
-                            <span className="font-semibold text-slate-800 block">{item.title}</span>
-                            <div className="text-slate-500 text-[11px] flex items-center gap-3 mt-0.5">
-                              <span>Qty: {item.quantity}</span>
-                              <span>•</span>
-                              <span>Material/Type: {item.material}</span>
-                            </div>
-                          </div>
-                        ))}
+                      <div className="space-y-1.5 text-xs text-slate-600 mb-3">
+                        <div className="flex justify-between">
+                          <span className="text-slate-400">Customer:</span>
+                          <strong className="text-slate-800">{inv.customer_name}</strong>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-slate-400">Issue Date:</span>
+                          <span>{new Date(inv.issue_date).toLocaleDateString()}</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-slate-400">Payment Due:</span>
+                          <span>{new Date(inv.due_date).toLocaleDateString()}</span>
+                        </div>
                       </div>
-
-                      {quote.notes && (
-                        <p className="text-[11px] text-slate-500 bg-slate-50 p-2.5 rounded-lg border border-slate-100 mb-4">
-                          <strong className="text-slate-700">Notes:</strong> {quote.notes}
-                        </p>
-                      )}
                     </div>
 
                     <div className="pt-3 border-t border-slate-100 flex items-center justify-between">
                       <div>
-                        <span className="text-[10px] text-slate-400 block uppercase">Estimate / Total</span>
-                        <span className="font-mono text-sm font-bold text-slate-800">
-                          {formatLKR(quote.total_amount_lkr)}
+                        <span className="text-[10px] text-slate-400 block uppercase font-bold">Total Amount Due</span>
+                        <span className="font-mono text-base font-black text-slate-900">
+                          {formatLKR(inv.total_amount_lkr)}
                         </span>
                       </div>
-                      <span className="text-[10px] text-slate-400">
-                        {new Date(quote.created_at).toLocaleDateString()}
-                      </span>
+
+                      <button
+                        type="button"
+                        onClick={() => setSelectedInvoice(inv)}
+                        className="py-1.5 px-3 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-bold transition flex items-center space-x-1.5 cursor-pointer"
+                      >
+                        <Printer className="w-3.5 h-3.5" />
+                        <span>View / Print</span>
+                      </button>
                     </div>
                   </div>
                 ))}
@@ -427,7 +695,9 @@ export default function CustomerPortalPage() {
           </div>
         )}
 
-        {/* Tab 2: Orders */}
+        {/* ========================================================================= */}
+        {/* Tab 3: Production Orders */}
+        {/* ========================================================================= */}
         {activeTab === "orders" && (
           <div>
             {loading ? (
@@ -442,7 +712,7 @@ export default function CustomerPortalPage() {
                 </div>
                 <h3 className="text-base font-bold text-slate-800">No Production Orders</h3>
                 <p className="text-xs text-slate-500 max-w-md mx-auto mt-1 mb-6">
-                  You do not have any active or previous manufacturing orders. Once your quotation is confirmed, it will appear here for live production and delivery tracking.
+                  You do not have any active manufacturing orders. Once your quotation is approved, it appears here for production tracking.
                 </p>
                 <Link
                   href="/3d-printing"
@@ -458,62 +728,53 @@ export default function CustomerPortalPage() {
                     key={order.id}
                     className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm hover:shadow-md transition"
                   >
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-100">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-4 border-b border-slate-100 gap-2">
                       <div className="flex items-center space-x-3">
-                        <span className="font-mono text-sm font-bold text-slate-800">
+                        <span className="font-mono text-sm font-bold text-slate-900 bg-slate-100 px-2.5 py-1 rounded-md border border-slate-200">
                           {order.order_number}
                         </span>
-                        <span className="text-xs text-slate-400">
+                        <span className="text-xs text-slate-500">
                           {new Date(order.created_at).toLocaleDateString()}
                         </span>
                       </div>
 
                       <div className="flex items-center space-x-2">
                         <span
-                          className={`text-xs font-semibold px-2.5 py-0.5 rounded-full ${
-                            order.status === "COMPLETED" || order.status === "DELIVERED"
+                          className={`text-xs font-bold px-2.5 py-1 rounded-full ${
+                            order.status === "DELIVERED"
+                              ? "bg-slate-100 text-slate-700"
+                              : order.status === "COMPLETED"
                               ? "bg-emerald-100 text-emerald-800"
-                              : order.status === "IN_PROGRESS"
-                              ? "bg-amber-100 text-amber-800 animate-pulse"
                               : "bg-blue-100 text-blue-800"
                           }`}
                         >
-                          Status: {order.status}
-                        </span>
-                        <span
-                          className={`text-xs font-semibold px-2.5 py-0.5 rounded-full ${
-                            order.payment_status === "PAID"
-                              ? "bg-emerald-100 text-emerald-700"
-                              : "bg-rose-100 text-rose-700"
-                          }`}
-                        >
-                          Payment: {order.payment_status}
+                          {order.status === "QUEUED" ? "In Production Queue" : order.status}
                         </span>
                       </div>
                     </div>
 
-                    <div className="py-3">
-                      {order.items.map((item) => (
-                        <div key={item.id} className="text-xs text-slate-700 flex justify-between py-1">
-                          <span className="font-medium">
-                            {item.title} (x{item.quantity})
-                          </span>
-                          <span className="font-mono font-semibold">{formatLKR(item.total_price_lkr)}</span>
+                    <div className="py-4 space-y-2">
+                      {order.items.map((it) => (
+                        <div key={it.id} className="flex justify-between items-center text-xs">
+                          <div>
+                            <span className="font-bold text-slate-800 block">{it.title}</span>
+                            <span className="text-slate-500 text-[11px]">Material: {it.material}</span>
+                          </div>
+                          <span className="font-mono text-slate-700">{it.quantity} pcs</span>
                         </div>
                       ))}
                     </div>
 
-                    <div className="pt-3 border-t border-slate-100 flex items-center justify-between">
-                      <div className="flex items-center space-x-2 text-xs text-slate-500">
-                        <Truck className="w-4 h-4 text-blue-600" />
-                        <span>Island-wide courier delivery directly to your doorstep</span>
-                      </div>
-                      <div className="text-right">
-                        <span className="text-[10px] text-slate-400 block uppercase">Total Amount</span>
-                        <span className="font-mono text-base font-bold text-slate-900">
+                    <div className="pt-3 border-t border-slate-100 flex justify-between items-center text-xs">
+                      <div>
+                        <span className="text-slate-400 block uppercase font-bold text-[10px]">Total Amount</span>
+                        <span className="font-mono font-black text-sm text-slate-900">
                           {formatLKR(order.total_amount_lkr)}
                         </span>
                       </div>
+                      <span className="text-emerald-700 font-bold bg-emerald-50 px-2.5 py-1 rounded-md border border-emerald-200">
+                        {order.payment_status}
+                      </span>
                     </div>
                   </div>
                 ))}
@@ -522,181 +783,290 @@ export default function CustomerPortalPage() {
           </div>
         )}
 
-        {/* Tab 3: Customer Profile */}
+        {/* ========================================================================= */}
+        {/* Tab 4: Account Profile */}
+        {/* ========================================================================= */}
         {activeTab === "profile" && (
-          <div className="bg-white rounded-xl border border-slate-200 p-6 md:p-8 max-w-2xl">
-            <h3 className="text-lg font-bold text-slate-900 mb-6">Customer Profile Information</h3>
-            <div className="space-y-4">
-              <div className="flex items-center space-x-3 text-sm pb-3 border-b border-slate-100">
-                <User className="w-5 h-5 text-slate-400" />
-                <div>
-                  <span className="text-xs text-slate-400 block">Full Name</span>
-                  <span className="font-semibold text-slate-800">{user.full_name}</span>
-                </div>
+          <div className="bg-white rounded-xl border border-slate-200 p-6 max-w-xl">
+            <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider mb-4">
+              Customer Account Details
+            </h3>
+            <div className="space-y-3 text-xs">
+              <div className="flex justify-between py-2 border-b border-slate-100">
+                <span className="text-slate-500 font-medium">Full Name:</span>
+                <strong className="text-slate-900">{user.full_name}</strong>
               </div>
-
-              <div className="flex items-center space-x-3 text-sm pb-3 border-b border-slate-100">
-                <Mail className="w-5 h-5 text-slate-400" />
-                <div>
-                  <span className="text-xs text-slate-400 block">Email Address</span>
-                  <span className="font-semibold text-slate-800">{user.email}</span>
-                </div>
+              <div className="flex justify-between py-2 border-b border-slate-100">
+                <span className="text-slate-500 font-medium">Email Address:</span>
+                <strong className="text-slate-900">{user.email}</strong>
               </div>
-
-              <div className="flex items-center space-x-3 text-sm pb-3 border-b border-slate-100">
-                <Phone className="w-5 h-5 text-slate-400" />
-                <div>
-                  <span className="text-xs text-slate-400 block">Phone / WhatsApp</span>
-                  <span className="font-semibold text-slate-800">{user.phone || "Not specified"}</span>
-                </div>
+              <div className="flex justify-between py-2 border-b border-slate-100">
+                <span className="text-slate-500 font-medium">Phone:</span>
+                <strong className="text-slate-900">{user.phone || "Not provided"}</strong>
               </div>
-
-              <div className="flex items-center space-x-3 text-sm pb-3 border-b border-slate-100">
-                <ShieldCheck className="w-5 h-5 text-slate-400" />
-                <div>
-                  <span className="text-xs text-slate-400 block">Account Role</span>
-                  <span className="font-semibold text-slate-800">{user.role}</span>
-                </div>
+              <div className="flex justify-between py-2 border-b border-slate-100">
+                <span className="text-slate-500 font-medium">Account Role:</span>
+                <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-700 font-bold border border-blue-200">
+                  {user.role}
+                </span>
               </div>
-            </div>
-
-            <div className="mt-8 pt-6 border-t border-slate-100">
-              <h4 className="text-sm font-semibold text-slate-900 mb-2">Need Immediate Support?</h4>
-              <p className="text-xs text-slate-500 mb-4">
-                You can directly chat with our engineering workshop team on WhatsApp for project updates, customized quotes, or urgent prototype rush orders.
-              </p>
-              <a
-                href="https://wa.me/94754339117?text=Hi%20VisionCraft!%20I%20have%20an%20inquiry%20regarding%20my%20account"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center space-x-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-semibold transition"
-              >
-                <MessageCircle className="w-4 h-4" />
-                <span>Contact Engineering Team on WhatsApp</span>
-              </a>
             </div>
           </div>
         )}
       </main>
 
-      {/* Request Custom Quote Modal */}
-      {isModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-slate-200 relative animate-in fade-in zoom-in-95 duration-150">
-            <button
-              onClick={() => setIsModalOpen(false)}
-              className="absolute top-4 right-4 text-slate-400 hover:text-slate-600 p-1"
-            >
-              <X className="w-5 h-5" />
-            </button>
-
-            <h3 className="text-lg font-bold text-slate-900 mb-1">Request a Custom Quotation</h3>
-            <p className="text-xs text-slate-500 mb-5">
-              Submit your engineering or 3D manufacturing project details. Our engineers will review specs and provide an exact cost quotation.
-            </p>
-
-            {submitFeedback && (
-              <div
-                className={`mb-4 p-3 rounded-xl text-xs flex items-start space-x-2 ${
-                  submitFeedback.type === "success"
-                    ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
-                    : "bg-rose-50 text-rose-800 border border-rose-200"
-                }`}
-              >
-                {submitFeedback.type === "success" ? (
-                  <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600 mt-0.5" />
-                ) : (
-                  <AlertCircle className="w-4 h-4 shrink-0 text-rose-600 mt-0.5" />
-                )}
-                <span>{submitFeedback.text}</span>
+      {/* ========================================================================= */}
+      {/* Official Invoice Modal (Printable & Downloadable) */}
+      {/* ========================================================================= */}
+      {selectedInvoice && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/70 backdrop-blur-sm p-4 animate-in fade-in">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-2xl overflow-hidden flex flex-col max-h-[90vh]">
+            {/* Header Toolbar */}
+            <div className="bg-slate-900 px-6 py-4 text-white flex items-center justify-between shrink-0">
+              <div className="flex items-center space-x-2">
+                <Receipt className="w-5 h-5 text-emerald-400" />
+                <h3 className="text-sm font-bold">Official Final Invoice: {selectedInvoice.invoice_number}</h3>
               </div>
-            )}
+              <button
+                onClick={() => setSelectedInvoice(null)}
+                className="text-slate-400 hover:text-white p-1 rounded cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
 
-            <form onSubmit={handleCreateRequest} className="space-y-4">
+            {/* Printable Invoice Body */}
+            <div className="p-8 overflow-y-auto space-y-6 text-xs text-slate-800">
+              {/* Company Header */}
+              <div className="flex justify-between items-start pb-6 border-b border-slate-200">
+                <div>
+                  <div className="flex items-center space-x-2">
+                    <div className="w-8 h-8 rounded-lg overflow-hidden bg-slate-900 flex items-center justify-center shrink-0 border border-slate-300">
+                      <Image
+                        src="/logo.jpg"
+                        alt="VisionCraft"
+                        width={32}
+                        height={32}
+                        className="object-contain"
+                      />
+                    </div>
+                    <span className="text-xl font-black text-slate-900">VisionCraft Solutions</span>
+                  </div>
+                  <p className="text-slate-500 text-[11px] mt-1">
+                    Precision 3D Printing & CNC PCB Prototyping<br />
+                    Colombo, Sri Lanka • support@visioncraft.lk
+                  </p>
+                </div>
+
+                <div className="text-right">
+                  <span className="text-xs uppercase font-bold text-slate-400 block tracking-wider">TAX INVOICE</span>
+                  <span className="text-lg font-black font-mono text-slate-900 block mt-0.5">
+                    {selectedInvoice.invoice_number}
+                  </span>
+                  <span className="text-[10px] text-slate-500 block mt-1">
+                    Issue Date: {new Date(selectedInvoice.issue_date).toLocaleDateString()}
+                  </span>
+                  <span className="text-[10px] font-bold text-rose-600 block">
+                    Due Date: {new Date(selectedInvoice.due_date).toLocaleDateString()}
+                  </span>
+                </div>
+              </div>
+
+              {/* Billed To */}
+              <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 flex justify-between">
+                <div>
+                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Billed To</span>
+                  <strong className="text-sm text-slate-900 block mt-0.5">{selectedInvoice.customer_name}</strong>
+                  {selectedInvoice.customer_email && (
+                    <span className="text-slate-500 block">{selectedInvoice.customer_email}</span>
+                  )}
+                  {selectedInvoice.customer_phone && (
+                    <span className="text-slate-500 block">{selectedInvoice.customer_phone}</span>
+                  )}
+                </div>
+
+                <div className="text-right">
+                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Payment Status</span>
+                  <span className={`inline-block px-2.5 py-1 rounded-md text-xs font-black mt-1 ${
+                    selectedInvoice.status === "PAID"
+                      ? "bg-emerald-100 text-emerald-800 border border-emerald-300"
+                      : "bg-amber-100 text-amber-800 border border-amber-300"
+                  }`}>
+                    {selectedInvoice.status}
+                  </span>
+                </div>
+              </div>
+
+              {/* Amount Breakdown */}
+              <div className="border border-slate-200 rounded-xl overflow-hidden">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-100 text-slate-600 uppercase text-[10px] tracking-wider border-b border-slate-200">
+                    <tr>
+                      <th className="py-2.5 px-4 font-bold">Description</th>
+                      <th className="py-2.5 px-4 text-right font-bold">Amount (LKR)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    <tr>
+                      <td className="py-3 px-4 font-medium text-slate-900">
+                        Manufacturing & Prototyping Services as per Quote
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono font-bold">
+                        {formatLKR(selectedInvoice.subtotal_lkr)}
+                      </td>
+                    </tr>
+                    {parseFloat(selectedInvoice.discount_lkr) > 0 && (
+                      <tr className="text-emerald-700">
+                        <td className="py-2 px-4">Discount Applied</td>
+                        <td className="py-2 px-4 text-right font-mono font-bold">
+                          -{formatLKR(selectedInvoice.discount_lkr)}
+                        </td>
+                      </tr>
+                    )}
+                    <tr className="bg-slate-50 font-black text-sm">
+                      <td className="py-3 px-4 text-slate-900">Total Payable Amount</td>
+                      <td className="py-3 px-4 text-right font-mono text-emerald-900">
+                        {formatLKR(selectedInvoice.total_amount_lkr)}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Payment Instructions */}
+              <div className="p-3.5 bg-blue-50/70 border border-blue-200 rounded-xl space-y-1 text-[11px] text-blue-900">
+                <strong className="block font-bold">Bank Transfer Payment Instructions:</strong>
+                <p>Account Name: VisionCraft Solutions • Currency: LKR (Sri Lankan Rupees)</p>
+                <p>Please include the invoice reference <strong>{selectedInvoice.invoice_number}</strong> in the transfer remarks.</p>
+              </div>
+            </div>
+
+            {/* Footer Buttons */}
+            <div className="px-6 py-3 bg-slate-50 border-t border-slate-200 flex justify-between items-center shrink-0">
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-bold transition flex items-center space-x-1.5 cursor-pointer"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>Print Official Invoice</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedInvoice(null)}
+                className="px-4 py-2 border border-slate-300 text-slate-700 hover:bg-slate-100 rounded-lg text-xs font-bold cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Custom Quotation Inquiry */}
+      {isModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4 animate-in fade-in">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden flex flex-col">
+            <div className="bg-slate-900 px-6 py-4 text-white flex items-center justify-between">
+              <div className="flex items-center space-x-2">
+                <PlusCircle className="w-5 h-5 text-blue-400" />
+                <h3 className="text-sm font-bold">Request Engineering Quotation</h3>
+              </div>
+              <button
+                onClick={() => setIsModalOpen(false)}
+                className="text-slate-400 hover:text-white p-1 rounded cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleCreateRequest} className="p-6 space-y-4 text-xs">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Service Category
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                  Engineering Service Category
                 </label>
                 <select
                   value={serviceType}
                   onChange={(e) => setServiceType(e.target.value)}
-                  className="w-full text-xs bg-slate-50 border border-slate-300 rounded-lg p-2.5 text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg bg-white font-medium focus:ring-2 focus:ring-blue-500 focus:outline-none"
                 >
-                  <option value="3D_PRINTING">3D Printing Services (FDM Prototyping & Production)</option>
-                  <option value="PCB_DESIGN">PCB Design & Precision CNC Prototyping</option>
-                  <option value="CUSTOM_ENCLOSURE">Custom Electronics Enclosure / Box</option>
-                  <option value="ELECTRONICS">Electronic Project & Embedded Systems</option>
-                  <option value="CAD_MODEL">3D CAD Modelling & STL Optimization</option>
-                  <option value="CRAFTS_DECOR">Crafts, Architectural & Decorative Model</option>
+                  <option value="3D_PRINTING">3D Printing (FDM Prototyping)</option>
+                  <option value="PCB_PRINTING">PCB Printing (CNC Circuit Milling)</option>
+                  <option value="CUSTOM_ENCLOSURE">Custom Enclosure / Casing</option>
+                  <option value="ELECTRONIC_PROJECT">Electronic Project Consultation</option>
+                  <option value="3D_MODELING">3D CAD Modeling & Engineering</option>
                 </select>
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Project Title *
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                  Project Title <span className="text-rose-500">*</span>
                 </label>
                 <input
                   type="text"
                   required
+                  placeholder="e.g. Robot Chassis or Custom Sensor Enclosure"
                   value={requestTitle}
                   onChange={(e) => setRequestTitle(e.target.value)}
-                  placeholder="e.g. Weatherproof IoT Sensor Enclosure"
-                  className="w-full text-xs bg-slate-50 border border-slate-300 rounded-lg p-2.5 text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none"
                 />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Required Quantity
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={1000}
-                    value={requestQuantity}
-                    onChange={(e) => setRequestQuantity(parseInt(e.target.value) || 1)}
-                    className="w-full text-xs bg-slate-50 border border-slate-300 rounded-lg p-2.5 text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Contact Phone
-                  </label>
-                  <input
-                    type="text"
-                    defaultValue={user.phone || ""}
-                    disabled
-                    className="w-full text-xs bg-slate-100 border border-slate-200 rounded-lg p-2.5 text-slate-500"
-                  />
-                </div>
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Technical Specifications & Description
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                  Quantity (Units)
                 </label>
-                <textarea
-                  rows={3}
-                  value={requestDescription}
-                  onChange={(e) => setRequestDescription(e.target.value)}
-                  placeholder="Describe dimensions, material preferences (PLA+, PETG, ABS, TPU), infill, or assembly needs..."
-                  className="w-full text-xs bg-slate-50 border border-slate-300 rounded-lg p-2.5 text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                <input
+                  type="number"
+                  min={1}
+                  max={500}
+                  value={requestQuantity}
+                  onChange={(e) => setRequestQuantity(Math.max(1, parseInt(e.target.value) || 1))}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono focus:ring-2 focus:ring-blue-500 focus:outline-none"
                 />
               </div>
 
-              <div className="flex justify-end space-x-2 pt-2">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                  Technical Description & Specifications
+                </label>
+                <textarea
+                  rows={3}
+                  required
+                  placeholder="Describe your design, dimensions, material preferences (PLA+, PETG, FR4 PCB), and tolerances..."
+                  value={requestDescription}
+                  onChange={(e) => setRequestDescription(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                />
+              </div>
+
+              {submitFeedback && (
+                <div className={`p-3 rounded-lg text-xs font-medium flex items-center space-x-2 ${
+                  submitFeedback.type === "success"
+                    ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
+                    : "bg-rose-50 text-rose-800 border border-rose-200"
+                }`}>
+                  {submitFeedback.type === "success" ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  ) : (
+                    <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                  )}
+                  <span>{submitFeedback.text}</span>
+                </div>
+              )}
+
+              <div className="pt-2 flex justify-end space-x-2">
                 <button
                   type="button"
                   onClick={() => setIsModalOpen(false)}
-                  className="px-4 py-2 border border-slate-300 rounded-lg text-xs font-semibold text-slate-700 hover:bg-slate-100 transition"
+                  className="px-4 py-2 border border-slate-300 rounded-lg text-slate-700 hover:bg-slate-100 font-bold cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-semibold shadow-md transition disabled:opacity-50"
+                  className="px-5 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg font-bold shadow-md transition disabled:opacity-50 cursor-pointer"
                 >
                   {submitting ? "Submitting..." : "Submit Inquiry"}
                 </button>
@@ -708,4 +1078,3 @@ export default function CustomerPortalPage() {
     </div>
   );
 }
-

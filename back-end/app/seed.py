@@ -8,6 +8,7 @@ from app.core.logging import setup_logging, logger
 from app.modules.auth.models import User, UserRole
 from app.modules.accounting.models import Account, AccountClassification
 from app.modules.founders.models import Founder
+from app.modules.commercial.models import BusinessSetting
 import app.modules.printing_3d.models
 
 DEFAULT_PASSWORD = "Password123!"  # In production, forced to change on first login
@@ -15,8 +16,8 @@ DEFAULT_PASSWORD = "Password123!"  # In production, forced to change on first lo
 STANDARD_COA = [
     # 1000 Assets
     ("1010", "Cash on Hand", AccountClassification.ASSET.value),
-    ("1011", "Commercial Bank - Primary Operating Account", AccountClassification.ASSET.value),
-    ("1012", "Commercial Bank - Tax & Reserve Escrow Account", AccountClassification.ASSET.value),
+    ("1011", "Company Operating Account", AccountClassification.ASSET.value),
+    ("1012", "Tax & Reserve Escrow Account", AccountClassification.ASSET.value),
     ("1020", "Accounts Receivable", AccountClassification.ASSET.value),
     ("1050", "Inventory Asset - FDM 3D Filaments", AccountClassification.ASSET.value),
     ("1060", "Inventory Asset - Electronic Components & PCBs", AccountClassification.ASSET.value),
@@ -168,6 +169,17 @@ async def seed_database():
                     payable_account_id=account_map[p["payable_code"]].id,
                 )
                 session.add(founder)
+
+        # 4. Seed Business Setting: PCB Milling Rate
+        setting_res = await session.execute(select(BusinessSetting).where(BusinessSetting.key == "pcb_milling_rate_per_cm2"))
+        if not setting_res.scalar_one_or_none():
+            milling_setting = BusinessSetting(
+                key="pcb_milling_rate_per_cm2",
+                value="15.00",
+                description="CNC Single-Sided PCB Milling Rate in LKR per cm²",
+                updated_by="Janitha",
+            )
+            session.add(milling_setting)
 
         await session.commit()
         logger.info("Database seeding successfully completed with 0.00 starting balances for all 4 partners!")

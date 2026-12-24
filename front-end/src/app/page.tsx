@@ -59,17 +59,17 @@ export default function HomePage() {
       ],
     },
     {
-      title: "PCB Design & CNC Fabrication",
+      title: "PCB Printing (CNC Circuit Milling)",
       image: "/images/pcb_services.png",
       tag: "Hardware Prototyping",
       description:
-        "Professional PCB schematic capture, circuit layout optimization, and precision CNC isolation milling for rapid electronics prototyping without waiting weeks for overseas fabrication.",
+        "Precision CNC circuit isolation milling on single and double-sided copper-clad boards with Excellon drill routing for rapid electronics prototyping without waiting weeks for overseas shipping.",
       link: "/engineering",
-      cta: "PCB Gerber Viewer",
+      cta: "PCB Printing Studio",
       bullets: [
-        "Vector RS-274X Gerber & Excellon drill inspection",
-        "Sub-millimeter CNC circuit isolation milling",
-        "Fast 24-48h turnaround for local electronics testing",
+        "Rapid CNC copper-clad board milling & isolation routing",
+        "Excellon drill holes & slot toolpath processing",
+        "Fast 24-48h turnaround for local Sri Lankan engineering testing",
       ],
     },
     {
@@ -204,7 +204,7 @@ export default function HomePage() {
               className="text-emerald-400 hover:text-emerald-300 transition-colors flex items-center space-x-1"
             >
               <Cpu className="w-4 h-4" />
-              <span>PCB Viewer</span>
+              <span>PCB Printing</span>
             </Link>
           </nav>
 
@@ -365,7 +365,7 @@ export default function HomePage() {
 
           {/* Main Headline */}
           <h1 className="text-4xl sm:text-5xl md:text-6xl font-black tracking-tight text-white max-w-4xl mx-auto leading-tight">
-            Engineering-Grade <span className="text-transparent bg-clip-text bg-gradient-to-r from-blue-400 via-blue-500 to-indigo-400">3D Printing</span> & Electronics Fabrication
+            Engineering-Grade <span className="text-transparent bg-clip-text bg-gradient-to-r from-blue-400 via-blue-500 to-indigo-400">3D Printing</span> & CNC PCB Milling
           </h1>
 
           {/* Tagline */}
@@ -392,7 +392,7 @@ export default function HomePage() {
               className="px-6 py-3.5 bg-slate-900 hover:bg-slate-800 text-slate-200 font-semibold text-xs sm:text-sm rounded-xl border border-slate-700 transition flex items-center space-x-2"
             >
               <Cpu className="w-4 h-4 text-emerald-400" />
-              <span>PCB Gerber & Drill Viewer</span>
+              <span>PCB Printing Studio</span>
             </Link>
 
             <Link

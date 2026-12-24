@@ -11,10 +11,22 @@ from app.core.database import Base
 
 class QuotationStatus(str, enum.Enum):
     DRAFT = "DRAFT"
+    ESTIMATE = "ESTIMATE"
+    PENDING_REVIEW = "PENDING_REVIEW"
+    ESTIMATE_ACCEPTED = "ESTIMATE_ACCEPTED"
+    PRICE_REVISED = "PRICE_REVISED"
+    CONFIRMED = "CONFIRMED"
+    INVOICED = "INVOICED"
     SENT = "SENT"
     ACCEPTED = "ACCEPTED"
     REJECTED = "REJECTED"
     EXPIRED = "EXPIRED"
+
+
+class InvoiceStatus(str, enum.Enum):
+    ISSUED = "ISSUED"
+    PAID = "PAID"
+    CANCELLED = "CANCELLED"
 
 
 class OrderStatus(str, enum.Enum):
@@ -67,6 +79,19 @@ class Quotation(Base):
     discount_lkr: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0.00"), nullable=False)
     total_amount_lkr: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0.00"), nullable=False)
     
+    # Workflow fields: Estimate vs Final Price
+    estimated_amount_lkr: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0.00"), nullable=False)
+    final_amount_lkr: Mapped[Optional[Decimal]] = mapped_column(Numeric(15, 2), nullable=True)
+    price_revision_notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    price_revisions: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    technical_details: Mapped[Optional[dict]] = mapped_column(JSON, default=dict, nullable=True)
+    approved_by_partner: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    estimate_notice: Mapped[str] = mapped_column(
+        Text,
+        default="Notice: This quotation is an initial estimate. The final price may change after technical review of 3D geometry, toolpaths, or production requirements.",
+        nullable=False,
+    )
+    
     valid_until: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     created_by_partner: Mapped[str] = mapped_column(String(100), default="Janitha", nullable=False)
@@ -79,6 +104,9 @@ class Quotation(Base):
         "QuotationItem", back_populates="quotation", cascade="all, delete-orphan", lazy="selectin"
     )
     order: Mapped[Optional["Order"]] = relationship("Order", back_populates="quotation", uselist=False)
+    invoice: Mapped[Optional["Invoice"]] = relationship(
+        "Invoice", back_populates="quotation", uselist=False, lazy="selectin"
+    )
 
 
 class QuotationItem(Base):
@@ -126,6 +154,7 @@ class Order(Base):
     customer_phone: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
     customer_email: Mapped[Optional[str]] = mapped_column(String(150), nullable=True)
 
+    order_type: Mapped[str] = mapped_column(String(50), default="3D_PRINTING", nullable=False)
     status: Mapped[str] = mapped_column(String(30), default=OrderStatus.QUEUED.value, nullable=False)
     payment_status: Mapped[str] = mapped_column(String(30), default=PaymentStatus.UNPAID.value, nullable=False)
     paid_amount_lkr: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0.00"), nullable=False)
@@ -133,6 +162,16 @@ class Order(Base):
     payment_collected_by: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     paid_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     total_amount_lkr: Mapped[Decimal] = mapped_column(Numeric(15, 2), nullable=False)
+    
+    # Workflow fields: Estimate vs Final Price
+    estimated_amount_lkr: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0.00"), nullable=False)
+    final_amount_lkr: Mapped[Optional[Decimal]] = mapped_column(Numeric(15, 2), nullable=True)
+    price_revision_notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    price_revisions: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    technical_details: Mapped[Optional[dict]] = mapped_column(JSON, default=dict, nullable=True)
+    approved_by_partner: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    invoice_id: Mapped[Optional[str]] = mapped_column(String(36), ForeignKey("invoices.id", ondelete="SET NULL", use_alter=True), nullable=True)
+
     notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     assigned_partner: Mapped[str] = mapped_column(String(100), default="Janitha", nullable=False)
     created_at: Mapped[datetime] = mapped_column(
@@ -141,6 +180,7 @@ class Order(Base):
 
     client: Mapped[Optional["Client"]] = relationship("Client", back_populates="orders")
     quotation: Mapped[Optional["Quotation"]] = relationship("Quotation", back_populates="order")
+    invoice: Mapped[Optional["Invoice"]] = relationship("Invoice", foreign_keys=[invoice_id], uselist=False, lazy="selectin")
     items: Mapped[List["OrderItem"]] = relationship(
         "OrderItem", back_populates="order", cascade="all, delete-orphan", lazy="selectin"
     )
@@ -171,4 +211,55 @@ class OrderItem(Base):
     total_price_lkr: Mapped[Decimal] = mapped_column(Numeric(15, 2), nullable=False)
 
     order: Mapped["Order"] = relationship("Order", back_populates="items")
+
+
+class Invoice(Base):
+    __tablename__ = "invoices"
+
+    id: Mapped[str] = mapped_column(
+        String(36), primary_key=True, default=lambda: str(uuid.uuid4())
+    )
+    invoice_number: Mapped[str] = mapped_column(String(30), unique=True, index=True, nullable=False)
+    quotation_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("quotations.id", ondelete="CASCADE"), nullable=True, unique=True
+    )
+    order_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("orders.id", ondelete="SET NULL", use_alter=True), nullable=True
+    )
+    customer_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    customer_phone: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
+    customer_email: Mapped[Optional[str]] = mapped_column(String(150), nullable=True)
+
+    subtotal_lkr: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0.00"), nullable=False)
+    discount_lkr: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0.00"), nullable=False)
+    total_amount_lkr: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0.00"), nullable=False)
+
+    status: Mapped[str] = mapped_column(String(30), default=InvoiceStatus.ISSUED.value, nullable=False)
+    issue_date: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+    due_date: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_by_partner: Mapped[str] = mapped_column(String(100), default="Janitha", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
+    )
+
+    quotation: Mapped[Optional["Quotation"]] = relationship("Quotation", back_populates="invoice")
+    order: Mapped[Optional["Order"]] = relationship("Order", foreign_keys=[order_id], uselist=False)
+
+
+class BusinessSetting(Base):
+    __tablename__ = "business_settings"
+
+    id: Mapped[str] = mapped_column(
+        String(36), primary_key=True, default=lambda: str(uuid.uuid4())
+    )
+    key: Mapped[str] = mapped_column(String(100), unique=True, index=True, nullable=False)
+    value: Mapped[str] = mapped_column(Text, nullable=False)
+    description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    updated_by: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
+    )
+
+
 
