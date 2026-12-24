@@ -25,10 +25,10 @@ import { getStoredUser, clearAuthSession, isFounder, AuthUser } from "@/lib/auth
 
 interface HeaderProps {
   currentPartner: string;
-  onPartnerChange: (partner: string) => void;
+  onPartnerChange?: (partner: string) => void;
 }
 
-export function Header({ currentPartner, onPartnerChange }: HeaderProps) {
+export function Header({ currentPartner }: HeaderProps) {
   const pathname = usePathname();
   const [user, setUser] = useState<AuthUser | null>(null);
   const [mounted, setMounted] = useState(false);
@@ -201,9 +201,12 @@ export function Header({ currentPartner, onPartnerChange }: HeaderProps) {
   // Authorized Founders Management Header
   return (
     <>
-      <header className="h-16 border-b border-slate-200 bg-white px-6 flex items-center justify-between sticky top-0 z-30">
-        <div className="flex items-center space-x-4">
-          <div className="relative w-64 md:w-80">
+      <header className="h-16 border-b border-slate-200 bg-white px-4 sm:px-6 flex items-center justify-between gap-3 sticky top-0 z-30">
+        <div className="flex items-center space-x-3 min-w-0">
+          <Link href="/admin" className="md:hidden font-bold text-sm tracking-tight text-slate-900 shrink-0">
+            VisionCraft
+          </Link>
+          <div className="relative hidden sm:block w-64 md:w-80">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
@@ -216,7 +219,7 @@ export function Header({ currentPartner, onPartnerChange }: HeaderProps) {
           <button
             type="button"
             onClick={() => setIsResourceModalOpen(true)}
-            className="hidden sm:flex items-center space-x-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 px-2.5 py-1 rounded-full border border-slate-300 transition-all cursor-pointer shadow-xs"
+            className="hidden lg:flex items-center space-x-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 px-2.5 py-1 rounded-full border border-slate-300 transition-all cursor-pointer shadow-xs"
             title="Inspect system & per-module computational resource consumption (/api/v1/system/resources)"
           >
             <Activity className="w-3.5 h-3.5 text-blue-600 animate-pulse" />
@@ -226,25 +229,7 @@ export function Header({ currentPartner, onPartnerChange }: HeaderProps) {
           </button>
         </div>
 
-        <div className="flex items-center space-x-4">
-          {/* Partner Switcher */}
-          <div className="flex items-center space-x-2">
-            <span className="text-xs text-slate-500 font-medium hidden sm:inline">
-              Active Partner:
-            </span>
-            <select
-              value={currentPartner}
-              onChange={(e) => onPartnerChange(e.target.value)}
-              className="text-xs font-semibold bg-slate-100 border border-slate-300 rounded-md px-2.5 py-1 text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
-            >
-              <option value="Janitha">Janitha (Founder)</option>
-              <option value="Lalitha">Lalitha (Founder)</option>
-              <option value="Thakshila">Thakshila (Founder)</option>
-              <option value="Melanka">Melanka (Founder)</option>
-              <option value="Super Administrator">Super Admin</option>
-            </select>
-          </div>
-
+        <div className="flex items-center space-x-2 sm:space-x-3 shrink-0">
           <button className="text-slate-400 hover:text-slate-600 p-1.5 rounded-full hover:bg-slate-100 transition-colors">
             <Bell className="w-4 h-4" />
           </button>
@@ -258,8 +243,11 @@ export function Header({ currentPartner, onPartnerChange }: HeaderProps) {
               title="User Account & Profile"
             >
               <div className="w-8 h-8 rounded-full bg-blue-600 text-white font-bold text-xs flex items-center justify-center shadow-xs overflow-hidden border border-blue-700">
-                {currentPartner.charAt(0)}
+                {(user?.full_name || currentPartner).charAt(0)}
               </div>
+              <span className="text-xs font-semibold text-slate-700 hidden sm:inline">
+                {user?.full_name || currentPartner}
+              </span>
               <ChevronDown className="w-3.5 h-3.5 text-slate-500 hidden sm:block" />
             </button>
 

@@ -66,7 +66,7 @@ export function Sidebar({ onOpenQuickExpense }: SidebarProps) {
   return (
     <aside
       className={cn(
-        "border-r border-slate-800 bg-slate-900 text-slate-100 flex flex-col justify-between shrink-0 min-h-screen transition-all duration-300 relative z-30",
+        "hidden md:flex border-r border-slate-800 bg-slate-900 text-slate-100 flex-col justify-between shrink-0 min-h-screen transition-all duration-300 relative z-30",
         collapsed ? "w-16" : "w-64"
       )}
     >

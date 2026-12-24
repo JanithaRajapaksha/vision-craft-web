@@ -15,6 +15,7 @@ from app.modules.auth.models import User, UserRole
 from app.modules.accounting.models import Account
 from app.modules.accounting.ledger_service import LedgerService
 from app.modules.founders.models import (
+    DirectExpense,
     Founder,
     FounderPersonalExpense,
     ExpenseClaimStatus,
@@ -24,6 +25,7 @@ from app.modules.founders.models import (
     FounderWithdrawal,
     CustomerPaymentReceipt,
     SharedEvent,
+    SharedEventEntry,
     SharedEventKind,
 )
 from app.modules.founders.posting_service import (
@@ -36,6 +38,9 @@ from app.modules.founders.posting_service import (
 from app.modules.founders.split_engine import simplify, to_cents
 from app.modules.founders.schemas import (
     FounderSummary,
+    FounderPersonalSummary,
+    PairBalanceItem,
+    PersonalActivityItem,
     PersonalExpenseClaimCreate,
     PersonalExpenseClaimResponse,
     ReimbursePaymentRequest,
@@ -480,6 +485,342 @@ async def get_founder_financial_overview(
     customer collections, withdrawals, inter-founder settlements, and direct transfers.
     """
     return await compute_founder_financial_overview(db)
+
+
+def compute_pairwise_balances_cents(
+    founder_ids: list[str],
+    events: list[SharedEvent],
+    entries_by_event: dict[str, list[SharedEventEntry]],
+) -> dict[str, dict[str, int]]:
+    """
+    Calculate exact integer-cent pair-by-pair balances from shared_events:
+      - EXPENSE: each participant owes the payer their share (payer += share, participant -= share).
+      - INCOME: the collector owes each participant their share (participant += share, collector -= share).
+      - TRANSFER: adjusts balance between sender and recipient (sender += amount, recipient -= amount).
+      - Reversals: EXPENSE/INCOME entries already carry negated share_amount; TRANSFER negates amount.
+
+    Invariant: for every founder u, sum(pairs[u].values()) == net_balance[u].
+    """
+    pairs: dict[str, dict[str, int]] = {
+        fid: {other: 0 for other in founder_ids if other != fid}
+        for fid in founder_ids
+    }
+
+    for ev in events:
+        if ev.kind == SharedEventKind.EXPENSE.value:
+            payer = ev.actor_founder_id
+            for entry in entries_by_event.get(ev.id, []):
+                other = entry.founder_id
+                if other == payer:
+                    continue
+                share_c = to_cents(Decimal(str(entry.share_amount)))
+                if share_c == 0:
+                    continue
+                pairs.setdefault(payer, {})[other] = pairs.get(payer, {}).get(other, 0) + share_c
+                pairs.setdefault(other, {})[payer] = pairs.get(other, {}).get(payer, 0) - share_c
+        elif ev.kind == SharedEventKind.INCOME.value:
+            collector = ev.actor_founder_id
+            for entry in entries_by_event.get(ev.id, []):
+                other = entry.founder_id
+                if other == collector:
+                    continue
+                share_c = to_cents(Decimal(str(entry.share_amount)))
+                if share_c == 0:
+                    continue
+                pairs.setdefault(other, {})[collector] = pairs.get(other, {}).get(collector, 0) + share_c
+                pairs.setdefault(collector, {})[other] = pairs.get(collector, {}).get(other, 0) - share_c
+        elif ev.kind == SharedEventKind.TRANSFER.value:
+            sender = ev.actor_founder_id
+            recipient = ev.counterparty_founder_id
+            if not recipient or recipient == sender:
+                continue
+            sign = -1 if ev.reversal_of_id is not None else 1
+            amt_c = sign * to_cents(Decimal(str(ev.amount)))
+            if amt_c == 0:
+                continue
+            pairs.setdefault(sender, {})[recipient] = pairs.get(sender, {}).get(recipient, 0) + amt_c
+            pairs.setdefault(recipient, {})[sender] = pairs.get(recipient, {}).get(sender, 0) - amt_c
+
+    return pairs
+
+
+def _format_rs(amount_dec: Decimal) -> str:
+    return f"Rs. {amount_dec:,.2f}"
+
+
+@router.get("/my-summary", response_model=FounderPersonalSummary)
+async def get_my_personal_summary(
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_roles(UserRole.FOUNDER, UserRole.SUPER_ADMIN, UserRole.ACCOUNTANT))],
+):
+    """
+    Personal summary for the logged-in founder, computed pair-by-pair from shared_events:
+      - Overall headline ("You are owed Rs. X overall", "You owe Rs. X overall", "You are settled up")
+      - Non-zero pair balances with each other founder (sum equals net_balance_lkr exactly)
+      - Chronological activity list labelled "you lent", "you borrowed", or "not involved"
+    """
+    founders = list(
+        (await db.execute(select(Founder).order_by(Founder.created_at, Founder.id))).scalars().all()
+    )
+    me = next((f for f in founders if f.user_id == current_user.id), None)
+    if not me:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Founder profile not linked to current user account.",
+        )
+
+    founder_by_id = {f.id: f for f in founders}
+    founder_ids = [f.id for f in founders]
+
+    events = list(
+        (
+            await db.execute(
+                select(SharedEvent).order_by(desc(SharedEvent.occurred_on), desc(SharedEvent.seq))
+            )
+        )
+        .scalars()
+        .all()
+    )
+    all_entries = list((await db.execute(select(SharedEventEntry))).scalars().all())
+    entries_by_event: dict[str, list[SharedEventEntry]] = {}
+    for e in all_entries:
+        entries_by_event.setdefault(e.event_id, []).append(e)
+
+    # Exact pair-by-pair balances
+    pairs = compute_pairwise_balances_cents(founder_ids, events, entries_by_event)
+    my_pairs = pairs.get(me.id, {})
+    pair_sum_c = sum(my_pairs.values())
+
+    # Cross-check with sum of my shared_event_entries
+    my_net_c = sum(
+        to_cents(Decimal(str(e.net_amount)))
+        for e in all_entries
+        if e.founder_id == me.id
+    )
+    net_dec = from_cents(my_net_c)
+    pair_sum_dec = from_cents(pair_sum_c)
+
+    if my_net_c > 0:
+        status_str = "TO_RECEIVE"
+        headline = f"You are owed {_format_rs(net_dec)} overall"
+    elif my_net_c < 0:
+        status_str = "TO_PAY"
+        headline = f"You owe {_format_rs(from_cents(-my_net_c))} overall"
+    else:
+        status_str = "SETTLED"
+        headline = "You are settled up"
+
+    pair_items: list[PairBalanceItem] = []
+    for other_id, amt_c in my_pairs.items():
+        if amt_c == 0:
+            continue
+        other_name = founder_by_id[other_id].display_name if other_id in founder_by_id else other_id
+        abs_dec = from_cents(abs(amt_c))
+        if amt_c > 0:
+            direction = "OWED_TO_YOU"
+            label = f"{other_name} owes you {_format_rs(abs_dec)}"
+        else:
+            direction = "YOU_OWE"
+            label = f"You owe {other_name} {_format_rs(abs_dec)}"
+        pair_items.append(
+            PairBalanceItem(
+                founder_id=other_id,
+                display_name=other_name,
+                amount_lkr=from_cents(amt_c),
+                abs_amount_lkr=abs_dec,
+                direction=direction,
+                label=label,
+            )
+        )
+    pair_items.sort(key=lambda item: (-abs(item.amount_lkr), item.display_name.lower()))
+
+    # Batch-load source titles/descriptions for activity feed
+    claim_ids = {ev.source_id for ev in events if ev.source_type == "EXPENSE_CLAIM"}
+    direct_ids = {ev.source_id for ev in events if ev.source_type == "DIRECT_EXPENSE"}
+    rcpt_ids = {ev.source_id for ev in events if ev.source_type == "PAYMENT_RECEIPT"}
+    settle_ids = {ev.source_id for ev in events if ev.source_type == "SETTLEMENT"}
+
+    claim_map: dict[str, tuple[str, str]] = {}
+    if claim_ids:
+        for cid, vendor, desc_text in (
+            await db.execute(
+                select(FounderPersonalExpense.id, FounderPersonalExpense.vendor, FounderPersonalExpense.description)
+                .where(FounderPersonalExpense.id.in_(claim_ids))
+            )
+        ).all():
+            claim_map[cid] = (vendor, desc_text)
+
+    direct_map: dict[str, tuple[str, str]] = {}
+    if direct_ids:
+        for did, vendor, desc_text in (
+            await db.execute(
+                select(DirectExpense.id, DirectExpense.vendor, DirectExpense.description)
+                .where(DirectExpense.id.in_(direct_ids))
+            )
+        ).all():
+            direct_map[did] = (vendor, desc_text)
+
+    rcpt_map: dict[str, tuple[str, str, Optional[str], Optional[str], Optional[str]]] = {}
+    if rcpt_ids:
+        from app.modules.commercial.models import Order
+
+        for rid, rnum, pm, notes, order_cust, order_num in (
+            await db.execute(
+                select(
+                    CustomerPaymentReceipt.id,
+                    CustomerPaymentReceipt.receipt_number,
+                    CustomerPaymentReceipt.payment_method,
+                    CustomerPaymentReceipt.notes,
+                    Order.customer_name,
+                    Order.order_number,
+                )
+                .outerjoin(Order, CustomerPaymentReceipt.order_id == Order.id)
+                .where(CustomerPaymentReceipt.id.in_(rcpt_ids))
+            )
+        ).all():
+            cust_name = order_cust
+            if not cust_name and notes and " — " in notes:
+                cust_name = notes.split(" — ", 1)[0].strip()
+            rcpt_map[rid] = (rnum, pm, cust_name, order_num, notes)
+
+    settle_map: dict[str, str] = {}
+    if settle_ids:
+        for sid, desc_text in (
+            await db.execute(
+                select(FounderSettlement.id, FounderSettlement.description)
+                .where(FounderSettlement.id.in_(settle_ids))
+            )
+        ).all():
+            settle_map[sid] = desc_text
+
+    activity: list[PersonalActivityItem] = []
+    for ev in events:
+        is_rev = ev.reversal_of_id is not None
+        actor_name = founder_by_id[ev.actor_founder_id].display_name if ev.actor_founder_id in founder_by_id else "Unknown"
+        actor_label = "You" if ev.actor_founder_id == me.id else actor_name
+        cp_id = ev.counterparty_founder_id
+        cp_name = founder_by_id[cp_id].display_name if cp_id and cp_id in founder_by_id else None
+        cp_label = "you" if cp_id == me.id else cp_name
+
+        total_dec = Decimal(str(ev.amount)).quantize(Decimal("0.01"))
+        ev_entries = entries_by_event.get(ev.id, [])
+        my_entry = next((e for e in ev_entries if e.founder_id == me.id), None)
+        my_entry_net_c = to_cents(Decimal(str(my_entry.net_amount))) if my_entry else 0
+
+        if my_entry_net_c > 0:
+            involvement = "lent"
+            label = "you lent"
+            my_amt_dec = from_cents(my_entry_net_c)
+        elif my_entry_net_c < 0:
+            involvement = "borrowed"
+            label = "you borrowed"
+            my_amt_dec = from_cents(-my_entry_net_c)
+        else:
+            involvement = "not_involved"
+            label = "not involved"
+            my_amt_dec = Decimal("0.00")
+
+        if ev.kind == SharedEventKind.EXPENSE.value:
+            src = claim_map.get(ev.source_id) or direct_map.get(ev.source_id)
+            title = f"{src[0]} — {src[1]}" if src else "Business Expense"
+            if is_rev:
+                title = f"Voided: {title}"
+                summary = f"Reversed expense originally paid by {actor_label} ({_format_rs(total_dec)})"
+            else:
+                summary = f"{actor_label} paid {_format_rs(total_dec)}"
+        elif ev.kind == SharedEventKind.INCOME.value:
+            rinfo = rcpt_map.get(ev.source_id)
+            if rinfo:
+                rnum, pm, cust_name, order_num, notes = rinfo
+                if cust_name:
+                    title = f"{actor_name} received {_format_rs(total_dec)} from {cust_name}"
+                else:
+                    title = f"{actor_name} received {_format_rs(total_dec)}"
+                if is_rev:
+                    title = f"Voided: {title}"
+                    summary = f"Reversed payment · {rnum} ({pm})"
+                elif order_num:
+                    summary = f"Order {order_num} · {pm}"
+                elif notes:
+                    summary = f"{notes} · {pm}"
+                else:
+                    summary = f"Customer payment · {pm}"
+            else:
+                title = f"{actor_name} received {_format_rs(total_dec)}"
+                if is_rev:
+                    title = f"Voided: {title}"
+                    summary = f"Reversed income collected by {actor_label} ({_format_rs(total_dec)})"
+                else:
+                    summary = f"Customer payment"
+        else:  # TRANSFER (labels only; balance calculation unchanged)
+            sdesc = (settle_map.get(ev.source_id) or "").strip()
+            if sdesc:
+                title = f"Voided Settlement · {sdesc}" if is_rev else f"Settlement · {sdesc}"
+            else:
+                title = "Voided Settlement" if is_rev else "Settlement"
+
+            if me.id == ev.actor_founder_id:
+                involvement = "paid"
+                label = "you paid"
+                my_amt_dec = total_dec
+                summary = (
+                    f"Reversed: You paid {cp_name or 'co-founder'}"
+                    if is_rev
+                    else f"You paid {cp_name or 'co-founder'}"
+                )
+            elif me.id == cp_id:
+                involvement = "received"
+                label = "you received"
+                my_amt_dec = total_dec
+                summary = (
+                    f"Reversed: {actor_name} paid you"
+                    if is_rev
+                    else f"{actor_name} paid you"
+                )
+            else:
+                involvement = "not_involved"
+                label = "not involved"
+                my_amt_dec = Decimal("0.00")
+                summary = (
+                    f"Reversed: {actor_name} paid {cp_name or 'co-founder'}"
+                    if is_rev
+                    else f"{actor_name} paid {cp_name or 'co-founder'}"
+                )
+
+        activity.append(
+            PersonalActivityItem(
+                event_id=ev.id,
+                seq=ev.seq,
+                kind=ev.kind,
+                occurred_on=ev.occurred_on,
+                is_reversal=is_rev,
+                title=title,
+                description=summary,
+                total_amount_lkr=total_dec,
+                actor_founder_id=ev.actor_founder_id,
+                actor_founder_name=actor_name,
+                counterparty_founder_id=cp_id,
+                counterparty_founder_name=cp_name,
+                involvement=involvement,
+                label=label,
+                my_amount_lkr=my_amt_dec,
+                my_net_lkr=from_cents(my_entry_net_c),
+                source_type=ev.source_type,
+                source_id=ev.source_id,
+            )
+        )
+
+    return FounderPersonalSummary(
+        founder_id=me.id,
+        user_id=me.user_id,
+        display_name=me.display_name,
+        net_balance_lkr=net_dec,
+        headline=headline,
+        status=status_str,
+        pair_balances=pair_items,
+        pair_sum_lkr=pair_sum_dec,
+        activity=activity,
+    )
 
 
 @router.get("/my-financial-position", response_model=FounderSettlementPosition)

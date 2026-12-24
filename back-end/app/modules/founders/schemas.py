@@ -190,6 +190,48 @@ class FounderFinancialOverview(BaseModel):
 SplitwiseSettlementOverview = FounderFinancialOverview
 
 
+class PairBalanceItem(BaseModel):
+    founder_id: str
+    display_name: str
+    amount_lkr: Decimal  # > 0: they owe you, < 0: you owe them
+    abs_amount_lkr: Decimal
+    direction: str  # "OWED_TO_YOU" | "YOU_OWE"
+    label: str
+
+
+class PersonalActivityItem(BaseModel):
+    event_id: str
+    seq: int
+    kind: str  # "EXPENSE" | "INCOME" | "TRANSFER"
+    occurred_on: date
+    is_reversal: bool
+    title: str
+    description: str
+    total_amount_lkr: Decimal
+    actor_founder_id: str
+    actor_founder_name: str
+    counterparty_founder_id: Optional[str] = None
+    counterparty_founder_name: Optional[str] = None
+    involvement: str  # "lent" | "borrowed" | "paid" | "received" | "not_involved"
+    label: str  # "you lent" | "you borrowed" | "you paid" | "you received" | "not involved"
+    my_amount_lkr: Decimal
+    my_net_lkr: Decimal
+    source_type: str
+    source_id: str
+
+
+class FounderPersonalSummary(BaseModel):
+    founder_id: str
+    user_id: str
+    display_name: str
+    net_balance_lkr: Decimal
+    headline: str
+    status: str  # "TO_RECEIVE" | "TO_PAY" | "SETTLED"
+    pair_balances: List[PairBalanceItem] = []
+    pair_sum_lkr: Decimal = Decimal("0.00")
+    activity: List[PersonalActivityItem] = []
+
+
 class RecordSettlementPaymentRequest(BaseModel):
     from_founder_id: str
     to_founder_id: str
