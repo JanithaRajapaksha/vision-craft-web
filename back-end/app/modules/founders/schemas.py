@@ -15,6 +15,14 @@ def _validate_two_decimals(v: Decimal) -> Decimal:
 class VoidReasonRequest(BaseModel):
     reason: str = Field(..., min_length=2)
 
+    @field_validator("reason")
+    @classmethod
+    def check_reason_not_blank(cls, v: str) -> str:
+        stripped = v.strip()
+        if len(stripped) < 2:
+            raise ValueError("Reason must be at least 2 non-whitespace characters.")
+        return stripped
+
 
 class FounderSummary(BaseModel):
     id: str
@@ -60,7 +68,11 @@ class PersonalExpenseClaimResponse(BaseModel):
     split_method: Optional[str] = "EQUAL"
     split_inputs: Optional[dict] = None
     approved_by_id: Optional[str] = None
+    added_by_id: Optional[str] = None
+    added_by_name: Optional[str] = None
     voided_at: Optional[datetime] = None
+    voided_by_id: Optional[str] = None
+    voided_by_name: Optional[str] = None
     void_reason: Optional[str] = None
     created_at: datetime
 
@@ -103,6 +115,14 @@ class FounderSettlementPosition(BaseModel):
     status_label: str
     amount_to_receive_lkr: Decimal
     amount_to_pay_lkr: Decimal
+    # Shared-events overview fields (Phase 4)
+    expenses_paid_lkr: Decimal = Decimal("0.00")
+    expense_share_lkr: Decimal = Decimal("0.00")
+    income_collected_lkr: Decimal = Decimal("0.00")
+    income_share_lkr: Decimal = Decimal("0.00")
+    transfers_sent_lkr: Decimal = Decimal("0.00")
+    transfers_received_lkr: Decimal = Decimal("0.00")
+    pending_claims_total_lkr: Decimal = Decimal("0.00")
 
 
 class FounderSettlementRecord(BaseModel):
@@ -164,6 +184,7 @@ class FounderFinancialOverview(BaseModel):
     total_group_expenditure_lkr: Optional[Decimal] = None
     per_founder_fair_share_lkr: Optional[Decimal] = None
     transfers: Optional[List[SettlementTransfer]] = None
+    use_shared_events: bool = False
 
 
 SplitwiseSettlementOverview = FounderFinancialOverview

@@ -85,6 +85,13 @@ interface FounderSettlementPosition {
   status_label: string;
   amount_to_receive_lkr: string;
   amount_to_pay_lkr: string;
+  expenses_paid_lkr?: string;
+  expense_share_lkr?: string;
+  income_collected_lkr?: string;
+  income_share_lkr?: string;
+  transfers_sent_lkr?: string;
+  transfers_received_lkr?: string;
+  pending_claims_total_lkr?: string;
 }
 
 interface SettlementTransfer {
@@ -121,6 +128,27 @@ interface FounderFinancialOverview {
   simplified_settlement_transfers?: SettlementTransfer[];
   transfers?: SettlementTransfer[];
   settlements_history?: FounderSettlementRecord[];
+  use_shared_events?: boolean;
+}
+
+interface ReconciliationFounderRow {
+  founder_id: string;
+  display_name: string;
+  shared_balance_lkr: string;
+  current_account_lkr: string;
+  income_share_lkr: string;
+  expense_share_lkr: string;
+  expected_balance_lkr: string;
+  difference_lkr: string;
+}
+
+interface ReconciliationStatus {
+  is_reconciled: boolean;
+  sum_balances_lkr: string;
+  total_debits_lkr: string;
+  total_credits_lkr: string;
+  ledger_balanced: boolean;
+  founders: ReconciliationFounderRow[];
 }
 
 interface IncomeExpenseBreakdown {
@@ -150,6 +178,11 @@ interface ExpenseClaim {
   description: string;
   status: string;
   purchase_date: string;
+  added_by_id?: string;
+  added_by_name?: string;
+  voided_at?: string;
+  voided_by_id?: string;
+  voided_by_name?: string;
   void_reason?: string;
 }
 
@@ -161,6 +194,7 @@ export default function DashboardPage() {
   const [currentFounderId, setCurrentFounderId] = useState<string>("");
   const [expenseClaims, setExpenseClaims] = useState<ExpenseClaim[]>([]);
   const [settlementOverview, setSettlementOverview] = useState<FounderFinancialOverview | null>(null);
+  const [reconciliation, setReconciliation] = useState<ReconciliationStatus | null>(null);
   const [mySettlement, setMySettlement] = useState<FounderSettlementPosition | null>(null);
   const [accounts, setAccounts] = useState<AccountItem[]>([]);
   const [journalEntries, setJournalEntries] = useState<JournalEntry[]>([]);
@@ -266,6 +300,12 @@ export default function DashboardPage() {
 
       // 6. Fetch Periodic Income and Expenses
       fetchIncomeExpenses(incomePeriod);
+
+      // 7. Fetch Section 6 Reconciliation Check
+      const reconRes = await fetch("/api/v1/accounting/reconciliation", { headers });
+      if (reconRes.ok) {
+        setReconciliation(await reconRes.json());
+      }
     } catch (err) {
       console.error("Failed to fetch dashboard data:", err);
     } finally {
@@ -336,45 +376,13 @@ export default function DashboardPage() {
     }
   };
 
-  const handleApproveClaim = async (claimId: string) => {
-    try {
-      const token = getStoredToken();
-      const res = await fetch(`/api/v1/founders/expenses/${claimId}/approve`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.detail || "Failed to approve claim");
-      }
-      setFeedbackMessage({ type: "success", text: "Expense claim approved and posted!" });
-      fetchData();
-    } catch (err: any) {
-      setFeedbackMessage({ type: "error", text: err.message || "Could not approve claim." });
-    }
-  };
-
-  const handleRejectClaim = async (claimId: string) => {
-    try {
-      const token = getStoredToken();
-      const res = await fetch(`/api/v1/founders/expenses/${claimId}/reject`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.detail || "Failed to reject claim");
-      }
-      setFeedbackMessage({ type: "success", text: "Expense claim rejected." });
-      fetchData();
-    } catch (err: any) {
-      setFeedbackMessage({ type: "error", text: err.message || "Could not reject claim." });
-    }
-  };
-
   const handleVoidClaim = async (claimId: string) => {
-    const reason = prompt("Reason for voiding this approved expense claim:");
-    if (!reason || reason.trim().length < 2) return;
+    const reason = prompt("Reason for voiding this expense (required):");
+    if (reason === null) return;
+    if (reason.trim().length < 2) {
+      setFeedbackMessage({ type: "error", text: "A reason (at least 2 characters) is required to void an expense." });
+      return;
+    }
     try {
       const token = getStoredToken();
       const res = await fetch(`/api/v1/founders/expenses/${claimId}/void`, {
@@ -387,12 +395,12 @@ export default function DashboardPage() {
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        throw new Error(err.detail || "Failed to void claim");
+        throw new Error(err.detail || "Failed to void expense");
       }
-      setFeedbackMessage({ type: "success", text: "Expense claim voided via reversal event." });
+      setFeedbackMessage({ type: "success", text: "Expense voided via reversal event." });
       fetchData();
     } catch (err: any) {
-      setFeedbackMessage({ type: "error", text: err.message || "Could not void claim." });
+      setFeedbackMessage({ type: "error", text: err.message || "Could not void expense." });
     }
   };
 
@@ -486,7 +494,7 @@ export default function DashboardPage() {
           text: `Successfully recorded LKR ${parseFloat(amount).toLocaleString()} direct expense to ${vendor}!`,
         });
       } else {
-        // Partner Personal Out-of-Pocket Claim (D1 & D2: saved PENDING; another founder approves)
+        // Partner Personal Out-of-Pocket Expense (posts immediately to shared events)
         const res = await fetch("/api/v1/founders/expenses", {
           method: "POST",
           headers,
@@ -500,12 +508,12 @@ export default function DashboardPage() {
 
         if (!res.ok) {
           const errData = await res.json();
-          throw new Error(errData.detail || "Failed to submit partner claim");
+          throw new Error(errData.detail || "Failed to record partner expense");
         }
 
         setFeedbackMessage({
           type: "success",
-          text: "Expense claim submitted as PENDING. Another founder must approve it before it affects balances.",
+          text: `Expense of LKR ${parseFloat(amount).toLocaleString()} recorded and posted to shared events immediately.`,
         });
       }
 
@@ -812,45 +820,55 @@ export default function DashboardPage() {
 
                 <div className="text-xs font-medium text-slate-600 bg-white/80 backdrop-blur-xs px-3.5 py-2 rounded-xl border border-slate-200">
                   <span>Equal Equity Share: <strong>{mySettlement.ownership_percentage}%</strong></span>
-                  <span className="mx-2">•</span>
-                  <span>Target 25% Fair Share: <strong>{formatLKR(mySettlement.fair_share_lkr)}</strong></span>
+                  {parseFloat(mySettlement.pending_claims_total_lkr || "0") > 0 && (
+                    <>
+                      <span className="mx-2">•</span>
+                      <span>Legacy Pending: <strong>{formatLKR(mySettlement.pending_claims_total_lkr || "0.00")}</strong></span>
+                    </>
+                  )}
                 </div>
               </div>
 
-              {/* Personal Breakdown Metrics */}
-              <div className="mt-4 grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2.5 text-xs">
-                <div className="bg-white/90 p-3 rounded-xl border border-slate-200 shadow-2xs">
-                  <span className="text-[10px] text-slate-500 block font-medium">Contributed Capital</span>
-                  <span className="font-bold text-slate-900 font-mono text-xs">
-                    {formatLKR(mySettlement.total_contributed_lkr)}
-                  </span>
-                </div>
+              {/* Personal Breakdown Metrics (Shared Events Model) */}
+              <div className="mt-4 grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2.5 text-xs">
                 <div className="bg-white/90 p-3 rounded-xl border border-slate-200 shadow-2xs">
                   <span className="text-[10px] text-slate-500 block font-medium">Expenses Paid</span>
                   <span className="font-bold text-slate-900 font-mono text-xs">
-                    {formatLKR(mySettlement.personal_expenses_paid_lkr)}
+                    {formatLKR(mySettlement.expenses_paid_lkr ?? mySettlement.personal_expenses_paid_lkr)}
                   </span>
                 </div>
                 <div className="bg-white/90 p-3 rounded-xl border border-slate-200 shadow-2xs">
-                  <span className="text-[10px] text-slate-500 block font-medium">Customer Funds Held</span>
+                  <span className="text-[10px] text-slate-500 block font-medium">Expense Share</span>
+                  <span className="font-bold text-rose-700 font-mono text-xs">
+                    {formatLKR(mySettlement.expense_share_lkr || "0.00")}
+                  </span>
+                </div>
+                <div className="bg-white/90 p-3 rounded-xl border border-slate-200 shadow-2xs">
+                  <span className="text-[10px] text-slate-500 block font-medium">Income Collected</span>
                   <span className="font-bold text-blue-900 font-mono text-xs">
-                    {formatLKR(mySettlement.customer_payments_received_lkr || "0.00")}
+                    {formatLKR(mySettlement.income_collected_lkr ?? mySettlement.customer_payments_received_lkr ?? "0.00")}
                   </span>
                 </div>
                 <div className="bg-white/90 p-3 rounded-xl border border-slate-200 shadow-2xs">
-                  <span className="text-[10px] text-slate-500 block font-medium">Drawings</span>
-                  <span className="font-bold text-slate-600 font-mono text-xs">
-                    {formatLKR(mySettlement.withdrawals_lkr)}
-                  </span>
-                </div>
-                <div className="bg-white/90 p-3 rounded-xl border border-slate-200 shadow-2xs">
-                  <span className="text-[10px] text-slate-500 block font-medium">Settlements Paid</span>
+                  <span className="text-[10px] text-slate-500 block font-medium">Income Share</span>
                   <span className="font-bold text-emerald-700 font-mono text-xs">
-                    {formatLKR(mySettlement.settlements_paid_lkr || "0.00")}
+                    {formatLKR(mySettlement.income_share_lkr || "0.00")}
                   </span>
                 </div>
                 <div className="bg-white/90 p-3 rounded-xl border border-slate-200 shadow-2xs">
-                  <span className="text-[10px] text-slate-500 block font-medium">Current Net Position</span>
+                  <span className="text-[10px] text-slate-500 block font-medium">Transfers Sent</span>
+                  <span className="font-bold text-emerald-700 font-mono text-xs">
+                    {formatLKR(mySettlement.transfers_sent_lkr ?? mySettlement.settlements_paid_lkr ?? "0.00")}
+                  </span>
+                </div>
+                <div className="bg-white/90 p-3 rounded-xl border border-slate-200 shadow-2xs">
+                  <span className="text-[10px] text-slate-500 block font-medium">Transfers Received</span>
+                  <span className="font-bold text-slate-700 font-mono text-xs">
+                    {formatLKR(mySettlement.transfers_received_lkr ?? mySettlement.settlements_received_lkr ?? "0.00")}
+                  </span>
+                </div>
+                <div className="bg-white/90 p-3 rounded-xl border border-slate-200 shadow-2xs">
+                  <span className="text-[10px] text-slate-500 block font-medium">Net Balance</span>
                   <span className={`font-black font-mono text-xs ${
                     parseFloat(mySettlement.current_net_position_lkr || mySettlement.net_balance_lkr) >= 0 ? "text-emerald-700" : "text-amber-700"
                   }`}>
@@ -932,38 +950,52 @@ export default function DashboardPage() {
                         )}
                       </div>
 
-                      {/* Detailed Line Items */}
+                      {/* Detailed Shared-Events Line Items */}
                       <div className="space-y-1.5 text-xs text-slate-600 pt-1">
-                        <div className="flex justify-between items-center">
-                          <span>Contributions:</span>
-                          <span className="font-medium text-slate-800 font-mono">
-                            {formatLKR(pos.total_contributed_lkr)}
-                          </span>
-                        </div>
                         <div className="flex justify-between items-center">
                           <span>Expenses Paid:</span>
                           <span className="font-medium text-slate-800 font-mono">
-                            {formatLKR(pos.personal_expenses_paid_lkr)}
+                            {formatLKR(pos.expenses_paid_lkr ?? pos.personal_expenses_paid_lkr)}
+                          </span>
+                        </div>
+                        <div className="flex justify-between items-center">
+                          <span>Expense Share:</span>
+                          <span className="font-medium text-rose-700 font-mono">
+                            {formatLKR(pos.expense_share_lkr || "0.00")}
                           </span>
                         </div>
                         <div className="flex justify-between items-center text-slate-600">
-                          <span>Customer Cash Held:</span>
+                          <span>Income Collected:</span>
                           <span className="font-mono font-medium text-blue-900">
-                            {formatLKR(pos.customer_payments_received_lkr || "0.00")}
+                            {formatLKR(pos.income_collected_lkr ?? pos.customer_payments_received_lkr ?? "0.00")}
+                          </span>
+                        </div>
+                        <div className="flex justify-between items-center text-slate-600">
+                          <span>Income Share:</span>
+                          <span className="font-mono font-medium text-emerald-700">
+                            {formatLKR(pos.income_share_lkr || "0.00")}
                           </span>
                         </div>
                         <div className="flex justify-between items-center text-slate-500">
-                          <span>Withdrawals:</span>
+                          <span>Transfers Sent:</span>
                           <span className="font-mono">
-                            {formatLKR(pos.withdrawals_lkr)}
+                            {formatLKR(pos.transfers_sent_lkr ?? pos.settlements_paid_lkr ?? "0.00")}
                           </span>
                         </div>
                         <div className="flex justify-between items-center text-slate-500">
-                          <span>25% Target Share:</span>
+                          <span>Transfers Received:</span>
                           <span className="font-mono">
-                            {formatLKR(pos.fair_share_lkr)}
+                            {formatLKR(pos.transfers_received_lkr ?? pos.settlements_received_lkr ?? "0.00")}
                           </span>
                         </div>
+                        {parseFloat(pos.pending_claims_total_lkr || "0") > 0 && (
+                          <div className="flex justify-between items-center text-amber-700">
+                            <span>Legacy Pending:</span>
+                            <span className="font-mono">
+                              {formatLKR(pos.pending_claims_total_lkr || "0.00")}
+                            </span>
+                          </div>
+                        )}
                       </div>
                     </div>
 
@@ -982,7 +1014,37 @@ export default function DashboardPage() {
               })}
             </div>
 
-            {/* Direct Inter-Founder Settlement Transfers */}
+            {/* Reconciliation Check Strip (Section 6 Invariant) */}
+            {reconciliation && (
+              <div
+                className={`p-3 rounded-xl border text-xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 ${
+                  reconciliation.is_reconciled
+                    ? "bg-emerald-50 border-emerald-200 text-emerald-900"
+                    : "bg-rose-50 border-rose-200 text-rose-900"
+                }`}
+              >
+                <div className="flex items-center space-x-2">
+                  {reconciliation.is_reconciled ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  ) : (
+                    <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                  )}
+                  <span>
+                    <strong>Ledger Reconciliation:</strong>{" "}
+                    {reconciliation.is_reconciled
+                      ? "Reconciled (all founder diffs = 0.00 LKR)"
+                      : "Mismatch detected — inspect founder differences"}
+                  </span>
+                </div>
+                <div className="font-mono text-[11px] flex items-center space-x-3">
+                  <span>Sum(Balances): {formatLKR(reconciliation.sum_balances_lkr)}</span>
+                  <span>DR: {formatLKR(reconciliation.total_debits_lkr)}</span>
+                  <span>CR: {formatLKR(reconciliation.total_credits_lkr)}</span>
+                </div>
+              </div>
+            )}
+
+            {/* Direct Inter-Founder Settlement Transfers (Advice Only) */}
             {(() => {
               const transfers = settlementOverview?.transfers || settlementOverview?.simplified_settlement_transfers || [];
               if (transfers.length === 0) return null;
@@ -991,25 +1053,35 @@ export default function DashboardPage() {
                 <div className="bg-slate-50 border border-slate-200 rounded-xl p-4">
                   <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider mb-2 flex items-center space-x-1.5">
                     <CheckCircle2 className="w-3.5 h-3.5 text-blue-600" />
-                    <span>How to Settle Up (Direct Transfers)</span>
+                    <span>Suggested Transfers (Settle Up — advice only until confirmed)</span>
                   </h4>
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
                     {transfers.map((tx, idx) => (
                       <div
                         key={idx}
-                        className="p-3 bg-white rounded-lg border border-slate-200 shadow-2xs flex items-center justify-between text-xs"
+                        className="p-3 bg-white rounded-lg border border-slate-200 shadow-2xs flex items-center justify-between text-xs gap-2"
                       >
                         <div>
                           <span className="font-bold text-slate-900 block">
                             {tx.from_founder_name} <span className="text-slate-400 font-normal">pays</span> {tx.to_founder_name}
                           </span>
-                          <span className="text-[10px] text-slate-500">
-                            To balance 25% fair share
+                          <span className="font-mono font-extrabold text-blue-900">
+                            {formatLKR(tx.amount_lkr)}
                           </span>
                         </div>
-                        <span className="font-mono font-extrabold text-blue-900 bg-blue-50 px-2 py-1 rounded border border-blue-200">
-                          {formatLKR(tx.amount_lkr)}
-                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSettlementFromId(tx.from_founder_id);
+                            setSettlementToId(tx.to_founder_id);
+                            setSettlementAmount(tx.amount_lkr);
+                            setSettlementDescription(`Settle up: ${tx.from_founder_name} to ${tx.to_founder_name}`);
+                            setIsRecordSettlementModalOpen(true);
+                          }}
+                          className="px-2.5 py-1 bg-blue-600 hover:bg-blue-500 text-white rounded-md text-[11px] font-bold cursor-pointer shrink-0"
+                        >
+                          Propose
+                        </button>
                       </div>
                     ))}
                   </div>
@@ -1128,17 +1200,17 @@ export default function DashboardPage() {
             </div>
           </div>
 
-          {/* Founder Expense Claims (Pending Approval / Approved / Void) */}
+          {/* Founder Expenses (Posted immediately / Voidable with reason) */}
           <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
             <div className="p-4 border-b border-slate-200 flex items-center justify-between">
               <div>
-                <h3 className="text-sm font-bold text-slate-900">Founder Expense Claims</h3>
+                <h3 className="text-sm font-bold text-slate-900">Founder Expenses</h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Pending claims require approval by another founder (no self-approval). To repay a founder, use &ldquo;Record Founder Settlement&rdquo; (&ldquo;Settle up&rdquo;).
+                  Submitted expenses post immediately to shared events and count in balances right away. To undo an expense, void it with a reason. To repay a founder, use &ldquo;Record Founder Settlement&rdquo; (&ldquo;Settle up&rdquo;).
                 </p>
               </div>
               <span className="text-xs bg-slate-100 text-slate-700 px-2.5 py-1 rounded-md font-medium">
-                {expenseClaims.length} Claims
+                {expenseClaims.length} Expenses
               </span>
             </div>
             <div className="overflow-x-auto">
@@ -1147,82 +1219,71 @@ export default function DashboardPage() {
                   <tr>
                     <th className="py-2.5 px-4">Ref #</th>
                     <th className="py-2.5 px-4">Date</th>
-                    <th className="py-2.5 px-4">Founder</th>
+                    <th className="py-2.5 px-4">Added By</th>
                     <th className="py-2.5 px-4">Vendor / Description</th>
                     <th className="py-2.5 px-4 text-right">Amount</th>
                     <th className="py-2.5 px-4 text-center">Status</th>
+                    <th className="py-2.5 px-4">Voided By / Reason</th>
                     <th className="py-2.5 px-4 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {expenseClaims.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="py-6 text-center text-slate-400">
-                        No founder expense claims recorded yet.
+                      <td colSpan={8} className="py-6 text-center text-slate-400">
+                        No founder expenses recorded yet.
                       </td>
                     </tr>
                   ) : (
-                    expenseClaims.map((claim) => {
-                      const isOwnClaim = claim.founder_id === currentFounderId;
-                      return (
-                        <tr key={claim.id} className="hover:bg-slate-50">
-                          <td className="py-2.5 px-4 font-mono font-semibold text-slate-900">{claim.expense_number}</td>
-                          <td className="py-2.5 px-4 text-slate-500">{new Date(claim.purchase_date).toLocaleDateString()}</td>
-                          <td className="py-2.5 px-4 font-medium text-slate-800">{claim.founder_name}</td>
-                          <td className="py-2.5 px-4 text-slate-700">
-                            <span className="font-semibold">{claim.vendor}</span> — {claim.description}
-                            {claim.void_reason && (
-                              <span className="block text-[10px] text-rose-600">Voided: {claim.void_reason}</span>
-                            )}
-                          </td>
-                          <td className="py-2.5 px-4 text-right font-mono font-bold text-slate-900">{formatLKR(claim.amount)}</td>
-                          <td className="py-2.5 px-4 text-center">
-                            <span className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
-                              claim.status === "APPROVED"
-                                ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                                : claim.status === "SUBMITTED"
-                                ? "bg-amber-50 text-amber-700 border-amber-200"
-                                : claim.status === "VOIDED" || claim.status === "REJECTED"
-                                ? "bg-rose-50 text-rose-700 border-rose-200"
-                                : "bg-slate-100 text-slate-600 border-slate-200"
-                            }`}>
-                              {claim.status}
-                            </span>
-                          </td>
-                          <td className="py-2.5 px-4 text-right space-x-1">
-                            {claim.status === "SUBMITTED" && (
-                              <>
-                                <button
-                                  type="button"
-                                  disabled={isOwnClaim}
-                                  title={isOwnClaim ? "Another founder must approve your claim" : "Approve & post"}
-                                  onClick={() => handleApproveClaim(claim.id)}
-                                  className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-                                >
-                                  Approve
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleRejectClaim(claim.id)}
-                                  className="px-2 py-0.5 rounded text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 cursor-pointer"
-                                >
-                                  Reject
-                                </button>
-                              </>
-                            )}
-                            {claim.status === "APPROVED" && (
-                              <button
-                                type="button"
-                                onClick={() => handleVoidClaim(claim.id)}
-                                className="px-2 py-0.5 rounded text-[10px] font-bold text-rose-700 bg-rose-50 border border-rose-200 hover:bg-rose-100 cursor-pointer"
-                              >
-                                Void
-                              </button>
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })
+                    expenseClaims.map((claim) => (
+                      <tr key={claim.id} className="hover:bg-slate-50">
+                        <td className="py-2.5 px-4 font-mono font-semibold text-slate-900">{claim.expense_number}</td>
+                        <td className="py-2.5 px-4 text-slate-500">{new Date(claim.purchase_date).toLocaleDateString()}</td>
+                        <td className="py-2.5 px-4 font-medium text-slate-800">{claim.added_by_name || claim.founder_name}</td>
+                        <td className="py-2.5 px-4 text-slate-700">
+                          <span className="font-semibold">{claim.vendor}</span> — {claim.description}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono font-bold text-slate-900">{formatLKR(claim.amount)}</td>
+                        <td className="py-2.5 px-4 text-center">
+                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
+                            claim.status === "POSTED" || claim.status === "APPROVED"
+                              ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                              : claim.status === "SUBMITTED"
+                              ? "bg-amber-50 text-amber-700 border-amber-200"
+                              : claim.status === "VOIDED" || claim.status === "REJECTED"
+                              ? "bg-rose-50 text-rose-700 border-rose-200"
+                              : "bg-slate-100 text-slate-600 border-slate-200"
+                          }`}>
+                            {claim.status}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-4 text-slate-600">
+                          {claim.status === "VOIDED" || claim.voided_by_name || claim.void_reason ? (
+                            <div className="space-y-0.5">
+                              {claim.voided_by_name && (
+                                <span className="block font-medium text-rose-700">{claim.voided_by_name}</span>
+                              )}
+                              {claim.void_reason && (
+                                <span className="block text-[10px] text-rose-600">{claim.void_reason}</span>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-slate-400">—</span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-4 text-right">
+                          {(claim.status === "POSTED" || claim.status === "APPROVED") && (
+                            <button
+                              type="button"
+                              onClick={() => handleVoidClaim(claim.id)}
+                              className="px-2 py-0.5 rounded text-[10px] font-bold text-rose-700 bg-rose-50 border border-rose-200 hover:bg-rose-100 cursor-pointer"
+                            >
+                              Void
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))
                   )}
                 </tbody>
               </table>
@@ -1385,7 +1446,7 @@ export default function DashboardPage() {
 
               {expenseType === "partner" ? (
                 <div className="p-2.5 bg-blue-50 border border-blue-200 rounded-md text-[11px] text-blue-900">
-                  Submitted under your logged-in founder account as <strong>PENDING</strong>. Another founder must approve it before balances update.
+                  Posted immediately under your logged-in founder account to shared events and balances. It can be voided later with a required reason.
                 </div>
               ) : (
                 <div>

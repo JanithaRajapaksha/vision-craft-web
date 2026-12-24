@@ -11,6 +11,7 @@ from app.core.database import get_db
 from app.core.dependencies import get_current_user, require_roles
 from app.modules.auth.models import User, UserRole
 from app.modules.accounting.models import Account, JournalEntry, JournalEntryLine
+from app.config import settings
 from app.modules.accounting.schemas import (
     AccountResponse,
     JournalEntryResponse,
@@ -19,15 +20,25 @@ from app.modules.accounting.schemas import (
     ReversalRequest,
     IncomeExpenseBreakdown,
     IncomeExpensesResponse,
+    ReconciliationFounderRow,
+    ReconciliationResponse,
 )
 from app.modules.founders.models import (
     CustomerPaymentReceipt,
     DirectExpense,
     Founder,
     FounderPersonalExpense,
+    SharedEvent,
+    SharedEventEntry,
     SharedEventKind,
 )
-from app.modules.founders.posting_service import post_shared_event, today_colombo
+from app.modules.founders.posting_service import (
+    from_cents,
+    get_founder_balances_cents,
+    post_shared_event,
+    today_colombo,
+)
+from app.modules.founders.split_engine import to_cents
 from app.modules.accounting.ledger_service import LedgerService
 
 router = APIRouter(prefix="/accounting", tags=["Accounting & General Ledger"])
@@ -256,10 +267,108 @@ async def get_income_expenses_summary(
 ):
     """
     Period-based summary of business income and expenses (Daily, Weekly, Monthly, Custom).
-    - Customer payment receipts (cash collected) represent realized business income without double-counting.
-    - Personal expenses paid by founders on behalf of the business + direct expenses represent business expenses.
-    - Inter-founder settlements are explicitly transfers, NOT business income or expenses.
+    When USE_SHARED_EVENTS_LEDGER is enabled, computes strictly from shared_events on occurred_on
+    in Asia/Colombo (TRANSFER events excluded; reversals dated on reversal day so past periods hold).
     """
+    if settings.USE_SHARED_EVENTS_LEDGER:
+        today = today_colombo()
+        if period == "daily":
+            calc_start = today
+            calc_end = today
+        elif period == "weekly":
+            calc_start = today - timedelta(days=6)
+            calc_end = today
+        elif period == "monthly":
+            calc_start = today.replace(day=1)
+            calc_end = today
+        else:  # custom
+            calc_start = start_date or (today - timedelta(days=29))
+            calc_end = end_date or today
+            if calc_start > calc_end:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="start_date must be less than or equal to end_date.",
+                )
+
+        # Fetch INCOME & EXPENSE shared events in [calc_start, calc_end]
+        events = list(
+            (
+                await db.execute(
+                    select(SharedEvent).where(
+                        SharedEvent.occurred_on >= calc_start,
+                        SharedEvent.occurred_on <= calc_end,
+                        SharedEvent.kind.in_([SharedEventKind.INCOME.value, SharedEventKind.EXPENSE.value]),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+
+        # Lookup payment methods for PAYMENT_RECEIPT events
+        rcpt_ids = {ev.source_id for ev in events if ev.kind == SharedEventKind.INCOME.value and ev.source_type == "PAYMENT_RECEIPT"}
+        rcpt_methods: dict[str, str] = {}
+        if rcpt_ids:
+            rows = (
+                await db.execute(
+                    select(CustomerPaymentReceipt.id, CustomerPaymentReceipt.payment_method).where(
+                        CustomerPaymentReceipt.id.in_(rcpt_ids)
+                    )
+                )
+            ).all()
+            rcpt_methods = {rid: (pm or "Customer Payments") for rid, pm in rows}
+
+        # Lookup category account names from linked JE lines (non-founder-current side)
+        exp_je_ids = {ev.journal_entry_id for ev in events if ev.kind == SharedEventKind.EXPENSE.value}
+        je_account_names: dict[str, str] = {}
+        if exp_je_ids:
+            j_rows = (
+                await db.execute(
+                    select(JournalEntryLine.journal_entry_id, Account.name, JournalEntryLine.partner_id)
+                    .join(Account, JournalEntryLine.account_id == Account.id)
+                    .where(JournalEntryLine.journal_entry_id.in_(exp_je_ids))
+                )
+            ).all()
+            for jid, acc_name, partner_id in j_rows:
+                if partner_id is None and jid not in je_account_names:
+                    je_account_names[jid] = acc_name
+
+        inc_buckets: dict[str, int] = {}
+        exp_buckets: dict[str, int] = {}
+        for ev in events:
+            sign = -1 if ev.reversal_of_id is not None else 1
+            amt_c = sign * to_cents(Decimal(str(ev.amount)))
+            if ev.kind == SharedEventKind.INCOME.value:
+                cat = rcpt_methods.get(ev.source_id, "Customer Payments")
+                inc_buckets[cat] = inc_buckets.get(cat, 0) + amt_c
+            else:
+                cat = je_account_names.get(ev.journal_entry_id, "Operating Expense")
+                exp_buckets[cat] = exp_buckets.get(cat, 0) + amt_c
+
+        income_breakdown = [
+            IncomeExpenseBreakdown(category=cat, amount_lkr=from_cents(val))
+            for cat, val in sorted(inc_buckets.items())
+            if val != 0
+        ]
+        expense_breakdown = [
+            IncomeExpenseBreakdown(category=cat, amount_lkr=from_cents(val))
+            for cat, val in sorted(exp_buckets.items())
+            if val != 0
+        ]
+        total_inc_c = sum(inc_buckets.values())
+        total_exp_c = sum(exp_buckets.values())
+
+        return IncomeExpensesResponse(
+            period=period,
+            start_date=calc_start,
+            end_date=calc_end,
+            total_income_lkr=from_cents(total_inc_c),
+            total_expenses_lkr=from_cents(total_exp_c),
+            net_amount_lkr=from_cents(total_inc_c - total_exp_c),
+            income_breakdown=income_breakdown,
+            expense_breakdown=expense_breakdown,
+        )
+
     today = date.today()
     if period == "daily":
         calc_start = today
@@ -347,6 +456,92 @@ async def get_income_expenses_summary(
         net_amount_lkr=net_amount,
         income_breakdown=income_breakdown,
         expense_breakdown=expense_breakdown,
+    )
+
+
+@router.get("/reconciliation", response_model=ReconciliationResponse)
+async def get_reconciliation_check(
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_roles(UserRole.FOUNDER, UserRole.SUPER_ADMIN, UserRole.ACCOUNTANT))],
+):
+    """Section 6 invariant check:
+    For every founder: balance == Current(f) + income_share - expense_share (diff must be 0.00).
+    Also verifies sum(balances) == 0.00 and sum(debits) == sum(credits).
+    """
+    founders = list(
+        (await db.execute(select(Founder).order_by(Founder.created_at, Founder.id))).scalars().all()
+    )
+    bal_cents = await get_founder_balances_cents(db)
+
+    # Sum share_amount per founder by kind
+    share_rows = (
+        await db.execute(
+            select(
+                SharedEventEntry.founder_id,
+                SharedEvent.kind,
+                func.coalesce(func.sum(SharedEventEntry.share_amount), Decimal("0.00")),
+            )
+            .join(SharedEvent, SharedEventEntry.event_id == SharedEvent.id)
+            .group_by(SharedEventEntry.founder_id, SharedEvent.kind)
+        )
+    ).all()
+    inc_shares: dict[str, Decimal] = {}
+    exp_shares: dict[str, Decimal] = {}
+    for fid, kind, total in share_rows:
+        amt = Decimal(str(total)).quantize(Decimal("0.01"))
+        if kind == SharedEventKind.INCOME.value:
+            inc_shares[fid] = amt
+        elif kind == SharedEventKind.EXPENSE.value:
+            exp_shares[fid] = amt
+
+    rows: list[ReconciliationFounderRow] = []
+    all_zero_diff = True
+    for f in founders:
+        current_bal = (
+            await db.execute(select(Account.current_balance).where(Account.id == f.payable_account_id))
+        ).scalar_one_or_none() or Decimal("0.00")
+        current_bal = Decimal(str(current_bal)).quantize(Decimal("0.01"))
+        inc_s = inc_shares.get(f.id, Decimal("0.00"))
+        exp_s = exp_shares.get(f.id, Decimal("0.00"))
+        shared_bal = from_cents(bal_cents.get(f.id, 0))
+        expected = (current_bal + inc_s - exp_s).quantize(Decimal("0.01"))
+        diff = (shared_bal - expected).quantize(Decimal("0.01"))
+        if diff != Decimal("0.00"):
+            all_zero_diff = False
+        rows.append(
+            ReconciliationFounderRow(
+                founder_id=f.id,
+                display_name=f.display_name,
+                shared_balance_lkr=shared_bal,
+                current_account_lkr=current_bal,
+                income_share_lkr=inc_s,
+                expense_share_lkr=exp_s,
+                expected_balance_lkr=expected,
+                difference_lkr=diff,
+            )
+        )
+
+    sum_bal = from_cents(sum(bal_cents.values()))
+    dr, cr = (
+        await db.execute(
+            select(
+                func.coalesce(func.sum(JournalEntryLine.debit), Decimal("0.00")),
+                func.coalesce(func.sum(JournalEntryLine.credit), Decimal("0.00")),
+            )
+        )
+    ).one()
+    dr = Decimal(str(dr)).quantize(Decimal("0.01"))
+    cr = Decimal(str(cr)).quantize(Decimal("0.01"))
+    ledger_balanced = dr == cr
+    is_reconciled = all_zero_diff and sum_bal == Decimal("0.00") and ledger_balanced
+
+    return ReconciliationResponse(
+        is_reconciled=is_reconciled,
+        sum_balances_lkr=sum_bal,
+        total_debits_lkr=dr,
+        total_credits_lkr=cr,
+        ledger_balanced=ledger_balanced,
+        founders=rows,
     )
 
 

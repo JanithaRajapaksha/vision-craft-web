@@ -88,3 +88,23 @@ class IncomeExpensesResponse(BaseModel):
     income_breakdown: List[IncomeExpenseBreakdown] = []
     expense_breakdown: List[IncomeExpenseBreakdown] = []
 
+
+class ReconciliationFounderRow(BaseModel):
+    founder_id: str
+    display_name: str
+    shared_balance_lkr: Decimal
+    current_account_lkr: Decimal
+    income_share_lkr: Decimal
+    expense_share_lkr: Decimal
+    expected_balance_lkr: Decimal
+    difference_lkr: Decimal
+
+
+class ReconciliationResponse(BaseModel):
+    is_reconciled: bool
+    sum_balances_lkr: Decimal
+    total_debits_lkr: Decimal
+    total_credits_lkr: Decimal
+    ledger_balanced: bool
+    founders: List[ReconciliationFounderRow]
+

@@ -52,7 +52,7 @@ With equal splits this gives the same result as your `net_invested - fair_share`
 | C4 | Critical | **Unknown collector name falls back to the first founder**, so cash is charged to the wrong person. | Doc | Require `collected_by_founder_id`; reject with 422. |
 | C5 | Critical | **Contributions and withdrawals have no counterparty.** A collects 4,000, then records withdrawing that same cash: A goes from -3,000 to -6,000. | Doc | Stop using them as balance events. Money between founders is a `TRANSFER`. |
 | C6 | Critical | **Possible double count or cancellation:** account balance is added to the table sum. If both are written, contributions double. If drawings is classed `EQUITY`, its balance goes negative and can cancel withdrawals. | Verify | One source of truth: shared events. |
-| H1 | High | `SUBMITTED` (unapproved) claims already move balances and reports. | Doc | Post only on approval; show pending separately. |
+| H1 | High | Expense approval workflow replaced: submitted expenses now post immediately to `shared_events` in one transaction and count in balances right away. | Updated | Post `EXPENSE` immediately on submit; remove Approve/Reject; keep Void with required reason and show who added and who voided each expense. |
 | H2 | High | `PAID` with a smaller `paid_amount_lkr` marks the order fully paid. Overpayment is not capped. | Doc | Status is derived from receipts; reject amounts above the remainder. |
 | H3 | High | Concurrent or retried requests can create duplicate receipts. | Verify | Row lock plus unique idempotency key. |
 | H4 | High | No journal entries are described for payments or settlements, so the ledger cannot match founder balances. | Verify | Post one journal entry per event (section 6). |
@@ -70,8 +70,8 @@ With equal splits this gives the same result as your `net_invested - fair_share`
 
 | # | Default |
 |---|---|
-| D1 | Pending claims do not affect balances. |
-| D2 | A claim is approved by a founder other than the payer. |
+| D1 | **Updated:** Submitted expenses post immediately to `shared_events` in one transaction and count in balances straight away (replaces pending-claim workflow). |
+| D2 | **Updated:** Expense approval is removed (no Approve or Reject endpoints/buttons). Any founder can void a posted expense with a required reason, and the UI shows who added and who voided each expense. |
 | D3 | Contribution and withdrawal forms are removed. History is classified by hand (section 9). |
 | D4 | Only the recipient confirms a settlement. Paying more than owed is allowed after a UI warning, because the ledger must record real cash. |
 | D5 | Leftover cents rotate between participants using the event sequence number. |
@@ -263,10 +263,9 @@ Add an admin-only check that reports any difference. It must be 0.00.
 
 | Action | Endpoint | Behaviour |
 |---|---|---|
-| Submit claim | `POST /founders/expenses` | Saves claim and split. No balance effect. |
-| Approve | `POST /founders/expenses/{id}/approve` | `SUBMITTED` only; posts `EXPENSE`. |
-| Reject | existing | `SUBMITTED` only. |
-| Void claim | `POST /founders/expenses/{id}/void` | Posts reversal; reason required. |
+| Submit expense | `POST /founders/expenses` | Saves expense (`POSTED`) and posts `EXPENSE` immediately in one transaction; returns `added_by` and `voided_by`. |
+| Approve / Reject | **Removed** | Endpoints removed (404); no approval step. |
+| Void expense | `POST /founders/expenses/{id}/void` | `POSTED` (or legacy `APPROVED`) only; posts reversal; reason required; records `voided_by`. |
 | Reimburse | `.../reimburse` | Return `410 Gone`. UI shows "Settle up". |
 | Direct expense | `POST /accounting/expenses/quick` | Requires payer; posts `EXPENSE`. |
 | Record payment | `POST /commercial/orders/{id}/record-payment` | Body: `amount`, `collected_by_founder_id`, `payment_method`, `received_on`, `idempotency_key`. Posts `INCOME`. |
@@ -277,7 +276,7 @@ Add an admin-only check that reports any difference. It must be 0.00.
 
 Order state is always derived: paid = sum of non-voided receipts; `UNPAID` at 0, `PAID` at total, otherwise `PARTIALLY_PAID`. The same idempotency key with the same body returns the first receipt; with a different body it returns 409.
 
-**Overview, per founder:** `expenses_paid`, `expense_share`, `income_collected`, `income_share`, `transfers_sent`, `transfers_received`, `net_balance`, `status` (`TO_RECEIVE` if > 0, `TO_PAY` if < 0, `SETTLED` if 0), `pending_claims_total`, plus `simplified_settlement_transfers`.
+**Overview, per founder:** `expenses_paid`, `expense_share`, `income_collected`, `income_share`, `transfers_sent`, `transfers_received`, `net_balance`, `status` (`TO_RECEIVE` if > 0, `TO_PAY` if < 0, `SETTLED` if 0), `pending_claims_total` (legacy `SUBMITTED` rows only; `0.00` for new expenses), plus `simplified_settlement_transfers`.
 
 `net_balance = expenses_paid - expense_share - income_collected + income_share + transfers_sent - transfers_received`
 
@@ -302,7 +301,7 @@ Write an idempotent script with a `--dry-run` default.
 | Existing data | Becomes | Ledger adjustment |
 |---|---|---|
 | Approved claim | `EXPENSE` | none, link the existing `JE-FEXP` |
-| Submitted claim | stays pending | none |
+| Legacy submitted claim (pre-change only) | stays pending | none |
 | Reimbursed claim | `EXPENSE` + `TRANSFER` from the real payer to the claimant | Debit old payment account, credit Current(real payer) |
 | `DIRECT-EXPENSE` entry | `EXPENSE` | Debit old payment account, credit Current(real payer) |
 | Customer receipt | `INCOME` | Debit Current(collector), credit revenue |

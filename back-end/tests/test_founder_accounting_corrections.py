@@ -26,7 +26,7 @@ async def test_1_founder_personally_pays_business_expense(async_client: AsyncCli
     acc_map = {a["code"]: a["id"] for a in accounts}
     exp_acc_id = acc_map["5010"]  # Filaments expense
 
-    # Lalitha pays LKR 8,000 for filaments
+    # Lalitha pays LKR 8,000 for filaments -> posts immediately to shared events (no approval step)
     claim_resp = await async_client.post(
         "/api/v1/founders/expenses",
         headers=headers,
@@ -40,14 +40,18 @@ async def test_1_founder_personally_pays_business_expense(async_client: AsyncCli
     assert claim_resp.status_code == 201
     claim = claim_resp.json()
     assert claim["founder_name"] == "Lalitha"
+    assert claim["status"] == "POSTED"
+    assert claim["added_by_name"]
     assert Decimal(str(claim["amount"])) == Decimal("8000.00")
 
-    # Check founder overview reflects personal expense
+    # Founder overview immediately reflects the posted expense and balance
     settle_resp = await async_client.get("/api/v1/founders/settlements", headers=headers)
     assert settle_resp.status_code == 200
     data = settle_resp.json()
     lalitha_pos = next(p for p in data["positions"] if p["display_name"] == "Lalitha")
     assert Decimal(str(lalitha_pos["personal_expenses_paid_lkr"])) == Decimal("8000.00")
+    assert Decimal(str(lalitha_pos["net_balance_lkr"])) == Decimal("6000.00")
+    assert Decimal(str(lalitha_pos["pending_claims_total_lkr"])) == Decimal("0.00")
 
 
 @pytest.mark.asyncio
@@ -73,11 +77,11 @@ async def test_2_founder_contributes_money(async_client: AsyncClient):
     )
     assert contrib_resp.status_code == 201
 
-    # Verify overview
+    # Under shared events (C5/D3), legacy contribution rows are NOT balance events
     settle_resp = await async_client.get("/api/v1/founders/settlements", headers=headers)
     data = settle_resp.json()
     janitha_pos = next(p for p in data["positions"] if p["display_name"] == "Janitha")
-    assert Decimal(str(janitha_pos["total_contributed_lkr"])) == Decimal("50000.00")
+    assert Decimal(str(janitha_pos["net_balance_lkr"])) == Decimal("0.00")
 
 
 @pytest.mark.asyncio
@@ -102,10 +106,11 @@ async def test_3_founder_withdraws_money(async_client: AsyncClient):
     )
     assert w_resp.status_code == 201
 
+    # Under shared events (C5/D3), legacy withdrawal rows are NOT balance events
     settle_resp = await async_client.get("/api/v1/founders/settlements", headers=headers)
     data = settle_resp.json()
     melanka_pos = next(p for p in data["positions"] if p["display_name"] == "Melanka")
-    assert Decimal(str(melanka_pos["withdrawals_lkr"])) == Decimal("10000.00")
+    assert Decimal(str(melanka_pos["net_balance_lkr"])) == Decimal("0.00")
 
 
 @pytest.mark.asyncio
@@ -324,32 +329,50 @@ async def test_9_balances_recalculate_accurately_after_transactions(async_client
     janitha_id = next(f["id"] for f in founders if f["display_name"] == "Janitha")
     melanka_id = next(f["id"] for f in founders if f["display_name"] == "Melanka")
 
-    # Janitha contributes 20,000
-    await async_client.post(
-        "/api/v1/founders/contributions",
-        headers=headers,
-        json={"founder_id": janitha_id, "amount_lkr": 20000.00, "description": "Seed contribution"},
-    )
+    coa_resp = await async_client.get("/api/v1/accounting/accounts", headers=headers)
+    acc_map = {a["code"]: a["id"] for a in coa_resp.json()}
 
-    # Melanka contributes 40,000
-    await async_client.post(
-        "/api/v1/founders/contributions",
+    # Janitha pays 20,000 direct business expense
+    r1 = await async_client.post(
+        "/api/v1/accounting/expenses/quick",
         headers=headers,
-        json={"founder_id": melanka_id, "amount_lkr": 40000.00, "description": "Seed contribution"},
+        json={
+            "expense_account_id": acc_map["5010"],
+            "paid_by_founder_id": janitha_id,
+            "amount": "20000.00",
+            "vendor": "Vendor A",
+            "description": "Shared stock A",
+        },
     )
+    assert r1.status_code == 201
 
-    # Total pool = 60,000. Fair share per founder = 15,000.
+    # Melanka pays 40,000 direct business expense
+    r2 = await async_client.post(
+        "/api/v1/accounting/expenses/quick",
+        headers=headers,
+        json={
+            "expense_account_id": acc_map["5010"],
+            "paid_by_founder_id": melanka_id,
+            "amount": "40000.00",
+            "vendor": "Vendor B",
+            "description": "Shared stock B",
+        },
+    )
+    assert r2.status_code == 201
+
+    # Total expenses = 60,000. Equal share per founder = 15,000.
     settle_resp = await async_client.get("/api/v1/founders/settlements", headers=headers)
     data = settle_resp.json()
     positions = {p["display_name"]: p for p in data["positions"]}
 
-    assert Decimal(str(positions["Janitha"]["fair_share_lkr"])) == Decimal("15000.00")
-    assert Decimal(str(positions["Melanka"]["fair_share_lkr"])) == Decimal("15000.00")
-    # Janitha invested 20k, fair share 15k -> Net balance +5,000 (TO_RECEIVE)
+    assert Decimal(str(positions["Janitha"]["expense_share_lkr"])) == Decimal("15000.00")
+    assert Decimal(str(positions["Melanka"]["expense_share_lkr"])) == Decimal("15000.00")
+    # Janitha paid 20k, share 15k -> Net balance +5,000 (TO_RECEIVE)
     assert Decimal(str(positions["Janitha"]["net_balance_lkr"])) == Decimal("5000.00")
     assert positions["Janitha"]["status"] == "TO_RECEIVE"
-    # Melanka invested 40k, fair share 15k -> Net balance +25,000 (TO_RECEIVE)
+    # Melanka paid 40k, share 15k -> Net balance +25,000 (TO_RECEIVE)
     assert Decimal(str(positions["Melanka"]["net_balance_lkr"])) == Decimal("25000.00")
+    assert sum(Decimal(str(p["net_balance_lkr"])) for p in data["positions"]) == Decimal("0.00")
 
 
 @pytest.mark.asyncio

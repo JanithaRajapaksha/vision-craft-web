@@ -26,6 +26,8 @@ from app.core.database import Base
 
 
 class ExpenseClaimStatus(str, enum.Enum):
+    POSTED = "POSTED"
+    VOIDED = "VOIDED"
     SUBMITTED = "SUBMITTED"
     APPROVED = "APPROVED"
     REIMBURSED = "REIMBURSED"
@@ -101,7 +103,7 @@ class FounderPersonalExpense(Base):
     description: Mapped[str] = mapped_column(Text, nullable=False)
     receipt_file_path: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
     status: Mapped[str] = mapped_column(
-        String(50), default=ExpenseClaimStatus.SUBMITTED.value, nullable=False, index=True
+        String(50), default=ExpenseClaimStatus.POSTED.value, nullable=False, index=True
     )
     approved_by_id: Mapped[Optional[str]] = mapped_column(
         String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True

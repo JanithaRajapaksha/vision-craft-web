@@ -209,28 +209,37 @@ async def test_api_01_to_08_expense_claim_lifecycle_and_concurrency(pg_api_env):
     h_b = await _login(client, "lalitha@visioncraft.lk")
     founders, accounts = await _load_ids(factory)
 
-    # API-01: A submits 4,000 claim -> no event, balances stay 0
+    # Atomicity: invalid split rolls back the expense row too (one transaction)
+    r_bad = await client.post(
+        "/api/v1/founders/expenses",
+        headers=h_a,
+        json={
+            "vendor": "BadSplit",
+            "category_account_id": accounts["5010"],
+            "amount": "100.00",
+            "description": "Should rollback",
+            "split_method": "PERCENT",
+            "split_inputs": {"basis_points": {"invalid": 5000}},
+        },
+    )
+    assert r_bad.status_code in (400, 422)
+    async with factory() as db:
+        assert (await db.execute(select(func.count(FounderPersonalExpense.id)))).scalar_one() == 0
+        assert (await db.execute(select(func.count(SharedEvent.id)))).scalar_one() == 0
+        assert (await db.execute(select(func.count(JournalEntry.id)))).scalar_one() == 0
+
+    # API-01: A submits 4,000 expense -> posts immediately in 1 transaction, balances move straight away
     r_sub = await client.post(
         "/api/v1/founders/expenses",
         headers=h_a,
         json={"vendor": "Shop", "category_account_id": accounts["5010"], "amount": "4000.00", "description": "PLA"},
     )
     assert r_sub.status_code == 201, r_sub.text
-    claim_id = r_sub.json()["id"]
-    assert r_sub.json()["status"] == "SUBMITTED"
-    async with factory() as db:
-        assert (await db.execute(select(func.count(SharedEvent.id)))).scalar_one() == 0
-        assert all(v == 0 for v in (await get_founder_balances_cents(db)).values())
-
-    # API-03: A cannot approve own claim -> 403
-    assert (await client.post(f"/api/v1/founders/expenses/{claim_id}/approve", headers=h_a)).status_code == 403
-
-    # API-04: Two concurrent approvals by B -> exactly 1 event, 1 JE
-    res1, res2 = await asyncio.gather(
-        client.post(f"/api/v1/founders/expenses/{claim_id}/approve", headers=h_b),
-        client.post(f"/api/v1/founders/expenses/{claim_id}/approve", headers=h_b),
-    )
-    assert res1.status_code == 200 and res2.status_code == 200
+    created = r_sub.json()
+    claim_id = created["id"]
+    assert created["status"] == "POSTED"
+    assert created["added_by_name"]
+    assert created["voided_by_name"] is None
     async with factory() as db:
         assert (await db.execute(select(func.count(SharedEvent.id)))).scalar_one() == 1
         assert (await db.execute(select(func.count(JournalEntry.id)))).scalar_one() == 1
@@ -240,38 +249,47 @@ async def test_api_01_to_08_expense_claim_lifecycle_and_concurrency(pg_api_env):
         assert bal[founders["Thakshila"]] == -100000
         assert bal[founders["Melanka"]] == -100000
 
+    # API-02/03/05: Approve and Reject endpoints are removed (404)
+    assert (await client.post(f"/api/v1/founders/expenses/{claim_id}/approve", headers=h_b)).status_code == 404
+    assert (await client.post(f"/api/v1/founders/expenses/{claim_id}/reject", headers=h_b)).status_code == 404
+
     # API-08: Reimburse returns 410 Gone
     assert (
         await client.post(f"/api/v1/founders/expenses/{claim_id}/reimburse", headers=h_b)
     ).status_code == 410
 
-    # API-06 & API-07: Void restores balances to 0; second void returns 409
-    r_void = await client.post(
-        f"/api/v1/founders/expenses/{claim_id}/void",
-        headers=h_b,
-        json={"reason": "Entered wrong receipt"},
-    )
-    assert r_void.status_code == 200, r_void.text
-    assert r_void.json()["status"] == "VOIDED"
-    async with factory() as db:
-        assert all(v == 0 for v in (await get_founder_balances_cents(db)).values())
-
+    # Void requires a non-blank reason
     assert (
         await client.post(
             f"/api/v1/founders/expenses/{claim_id}/void",
             headers=h_b,
-            json={"reason": "Duplicate void"},
+            json={"reason": "   "},
         )
-    ).status_code == 409
+    ).status_code == 422
 
-    # API-05: Reject SUBMITTED claim has no event/balance effect
-    r_sub2 = await client.post(
-        "/api/v1/founders/expenses",
-        headers=h_a,
-        json={"vendor": "Bad", "category_account_id": accounts["5010"], "amount": "500.00", "description": "Reject"},
+    # API-06 & API-07: Concurrent voids -> exactly one 200 and one 409, balances restored to 0
+    v1, v2 = await asyncio.gather(
+        client.post(f"/api/v1/founders/expenses/{claim_id}/void", headers=h_b, json={"reason": "Entered wrong receipt"}),
+        client.post(f"/api/v1/founders/expenses/{claim_id}/void", headers=h_b, json={"reason": "Entered wrong receipt"}),
     )
-    r_rej = await client.post(f"/api/v1/founders/expenses/{r_sub2.json()['id']}/reject", headers=h_b)
-    assert r_rej.status_code == 200 and r_rej.json()["status"] == "REJECTED"
+    assert sorted([v1.status_code, v2.status_code]) == [200, 409]
+    ok_void = (v1 if v1.status_code == 200 else v2).json()
+    assert ok_void["status"] == "VOIDED"
+    assert ok_void["added_by_name"] == created["added_by_name"]
+    assert ok_void["voided_by_name"]
+    assert ok_void["voided_by_name"] != created["added_by_name"]
+    assert ok_void["void_reason"] == "Entered wrong receipt"
+
+    # List endpoint shows both who added and who voided the expense
+    listed = (await client.get("/api/v1/founders/expenses", headers=h_a)).json()
+    row = next(r for r in listed if r["id"] == claim_id)
+    assert row["added_by_name"] == created["added_by_name"]
+    assert row["voided_by_name"] == ok_void["voided_by_name"]
+    assert row["void_reason"] == "Entered wrong receipt"
+
+    async with factory() as db:
+        assert (await db.execute(select(func.count(SharedEvent.id)))).scalar_one() == 2
+        assert all(v == 0 for v in (await get_founder_balances_cents(db)).values())
 
 
 @pytest.mark.asyncio

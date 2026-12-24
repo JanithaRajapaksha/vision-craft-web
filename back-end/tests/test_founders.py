@@ -54,7 +54,7 @@ async def test_founder_personal_expense_and_reimbursement_lifecycle(async_client
     filament_acc_id = acc_map["5010"]
     bank_acc_id = acc_map["1011"]
 
-    # 2. Thakshila submits out-of-pocket claim for 3 rolls of PLA: LKR 12,000
+    # 2. Thakshila submits out-of-pocket expense for 3 rolls of PLA: LKR 12,000 -> posts immediately (no approval)
     claim_resp = await async_client.post(
         "/api/v1/founders/expenses",
         headers=headers,
@@ -68,27 +68,21 @@ async def test_founder_personal_expense_and_reimbursement_lifecycle(async_client
     assert claim_resp.status_code == 201
     claim = claim_resp.json()
     assert claim["founder_name"] == "Thakshila"
-    assert claim["status"] == "SUBMITTED"
+    assert claim["status"] == "POSTED"
+    assert claim["added_by_name"]
+    assert claim["voided_by_name"] is None
     claim_id = claim["id"]
 
-    # 3. Another founder (Janitha) approves claim -> Posts JE (DR Filaments 5010, CR Current(Thakshila) 2053)
+    # 3. Approve and Reject endpoints are removed
     approver_login = await async_client.post(
         "/api/v1/auth/login",
         json={"email": "janitha@visioncraft.lk", "password": "Password123!"},
     )
     approver_headers = {"Authorization": f"Bearer {approver_login.json()['access_token']}"}
-    # Self-approval is blocked (D2)
-    self_approve = await async_client.post(f"/api/v1/founders/expenses/{claim_id}/approve", headers=headers)
-    assert self_approve.status_code == 403
+    assert (await async_client.post(f"/api/v1/founders/expenses/{claim_id}/approve", headers=approver_headers)).status_code == 404
+    assert (await async_client.post(f"/api/v1/founders/expenses/{claim_id}/reject", headers=approver_headers)).status_code == 404
 
-    approve_resp = await async_client.post(
-        f"/api/v1/founders/expenses/{claim_id}/approve",
-        headers=approver_headers,
-    )
-    assert approve_resp.status_code == 200
-    assert approve_resp.json()["status"] == "APPROVED"
-
-    # Verify Thakshila's due balance is now LKR 12,000.00
+    # Verify Thakshila's due balance is immediately LKR 12,000.00
     founders_resp = await async_client.get("/api/v1/founders", headers=headers)
     thakshila = next(f for f in founders_resp.json() if f["display_name"] == "Thakshila")
     assert Decimal(str(thakshila["amount_due_reimbursement"])) == Decimal("12000.00")

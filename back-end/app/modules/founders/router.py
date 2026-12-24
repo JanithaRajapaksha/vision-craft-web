@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, status, HTTPException
 from sqlalchemy import select, desc, func
 from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.config import settings
 from app.core.database import get_db
 from app.core.dependencies import get_current_user, require_roles
 from app.core.exceptions import DomainException, EntityNotFoundError
@@ -27,10 +28,12 @@ from app.modules.founders.models import (
 )
 from app.modules.founders.posting_service import (
     EventConflictError,
+    from_cents,
     post_shared_event,
     reverse_shared_event,
     today_colombo,
 )
+from app.modules.founders.split_engine import simplify, to_cents
 from app.modules.founders.schemas import (
     FounderSummary,
     PersonalExpenseClaimCreate,
@@ -50,17 +53,201 @@ from app.modules.founders.schemas import (
 router = APIRouter(prefix="/founders", tags=["Four-Founder Financial Management"])
 
 
+async def compute_shared_events_overview(db: AsyncSession) -> FounderFinancialOverview:
+    """
+    Phase 4 shared-events overview. Single source of truth: shared_events + shared_event_entries.
+    Never reads founder_contributions, founder_withdrawals, capital_account, or drawings_account.
+    net_balance = expenses_paid - expense_share - income_collected + income_share + transfers_sent - transfers_received
+    """
+    founders = list(
+        (await db.execute(select(Founder).order_by(Founder.created_at, Founder.id))).scalars().all()
+    )
+    founder_by_id = {f.id: f for f in founders}
+
+    # Initialize exact-cent accumulators per founder
+    expenses_paid = {f.id: 0 for f in founders}
+    expense_share = {f.id: 0 for f in founders}
+    income_collected = {f.id: 0 for f in founders}
+    income_share = {f.id: 0 for f in founders}
+    transfers_sent = {f.id: 0 for f in founders}
+    transfers_received = {f.id: 0 for f in founders}
+    net_cents_map = {f.id: 0 for f in founders}
+
+    # Actor/counterparty signed amounts from shared_events (reversals subtract)
+    all_events = list((await db.execute(select(SharedEvent))).scalars().all())
+    for ev in all_events:
+        sign = -1 if ev.reversal_of_id is not None else 1
+        amt = sign * to_cents(Decimal(str(ev.amount)))
+        if ev.kind == SharedEventKind.EXPENSE.value:
+            expenses_paid[ev.actor_founder_id] = expenses_paid.get(ev.actor_founder_id, 0) + amt
+        elif ev.kind == SharedEventKind.INCOME.value:
+            income_collected[ev.actor_founder_id] = income_collected.get(ev.actor_founder_id, 0) + amt
+        elif ev.kind == SharedEventKind.TRANSFER.value:
+            transfers_sent[ev.actor_founder_id] = transfers_sent.get(ev.actor_founder_id, 0) + amt
+            if ev.counterparty_founder_id:
+                transfers_received[ev.counterparty_founder_id] = (
+                    transfers_received.get(ev.counterparty_founder_id, 0) + amt
+                )
+
+    # Participant shares & signed net_amount from shared_event_entries
+    from app.modules.founders.models import SharedEventEntry
+
+    entry_rows = (
+        await db.execute(
+            select(
+                SharedEventEntry.founder_id,
+                SharedEvent.kind,
+                SharedEventEntry.share_amount,
+                SharedEventEntry.net_amount,
+            ).join(SharedEvent, SharedEventEntry.event_id == SharedEvent.id)
+        )
+    ).all()
+    for fid, kind, share_amt, net_amt in entry_rows:
+        share_c = to_cents(Decimal(str(share_amt)))
+        net_c = to_cents(Decimal(str(net_amt)))
+        net_cents_map[fid] = net_cents_map.get(fid, 0) + net_c
+        if kind == SharedEventKind.EXPENSE.value:
+            expense_share[fid] = expense_share.get(fid, 0) + share_c
+        elif kind == SharedEventKind.INCOME.value:
+            income_share[fid] = income_share.get(fid, 0) + share_c
+
+    # Legacy SUBMITTED claims (if any pre-change rows exist) shown separately; new expenses post immediately (D1)
+    pending_rows = (
+        await db.execute(
+            select(
+                FounderPersonalExpense.founder_id,
+                func.coalesce(func.sum(FounderPersonalExpense.amount), Decimal("0.00")),
+            )
+            .where(FounderPersonalExpense.status == ExpenseClaimStatus.SUBMITTED.value)
+            .group_by(FounderPersonalExpense.founder_id)
+        )
+    ).all()
+    pending_map = {fid: Decimal(str(total)).quantize(Decimal("0.01")) for fid, total in pending_rows}
+
+    # Greedy pairwise simplification using pure integer-cent engine
+    ordered_balances = {f.id: net_cents_map.get(f.id, 0) for f in founders}
+    raw_transfers = simplify(ordered_balances)
+    transfers = [
+        SettlementTransfer(
+            from_founder_id=src,
+            from_founder_name=founder_by_id[src].display_name if src in founder_by_id else src,
+            to_founder_id=dst,
+            to_founder_name=founder_by_id[dst].display_name if dst in founder_by_id else dst,
+            amount_lkr=from_cents(amt_c),
+            description=(
+                f"{founder_by_id[src].display_name if src in founder_by_id else src} pays "
+                f"{founder_by_id[dst].display_name if dst in founder_by_id else dst} "
+                f"LKR {from_cents(amt_c):,.2f}"
+            ),
+        )
+        for src, dst, amt_c in raw_transfers
+    ]
+
+    total_expenses_dec = from_cents(sum(expenses_paid.values()))
+    fair_share_dec = (
+        from_cents(sum(expenses_paid.values()) // len(founders)) if founders else Decimal("0.00")
+    )
+
+    computed_positions: list[FounderSettlementPosition] = []
+    for f in founders:
+        bal_c = ordered_balances[f.id]
+        bal_dec = from_cents(bal_c)
+        if bal_c > 0:
+            status_str = "TO_RECEIVE"
+            status_lbl = f"To receive LKR {bal_dec:,.2f}"
+            to_recv, to_pay = bal_dec, Decimal("0.00")
+        elif bal_c < 0:
+            status_str = "TO_PAY"
+            abs_dec = from_cents(-bal_c)
+            status_lbl = f"To pay LKR {abs_dec:,.2f}"
+            to_recv, to_pay = Decimal("0.00"), abs_dec
+        else:
+            status_str = "SETTLED"
+            status_lbl = "Settled (0.00 LKR)"
+            to_recv, to_pay = Decimal("0.00"), Decimal("0.00")
+
+        owed_to = sum((t.amount_lkr for t in transfers if t.from_founder_id == f.id), Decimal("0.00"))
+        owed_by = sum((t.amount_lkr for t in transfers if t.to_founder_id == f.id), Decimal("0.00"))
+
+        exp_paid_dec = from_cents(expenses_paid.get(f.id, 0))
+        exp_share_dec = from_cents(expense_share.get(f.id, 0))
+        inc_coll_dec = from_cents(income_collected.get(f.id, 0))
+        inc_share_dec = from_cents(income_share.get(f.id, 0))
+        tx_sent_dec = from_cents(transfers_sent.get(f.id, 0))
+        tx_recv_dec = from_cents(transfers_received.get(f.id, 0))
+
+        computed_positions.append(
+            FounderSettlementPosition(
+                founder_id=f.id,
+                user_id=f.user_id,
+                display_name=f.display_name,
+                ownership_percentage=f.ownership_percentage,
+                total_contributed_lkr=Decimal("0.00"),
+                personal_expenses_paid_lkr=exp_paid_dec,
+                customer_payments_received_lkr=inc_coll_dec,
+                withdrawals_lkr=Decimal("0.00"),
+                reimbursements_received_lkr=Decimal("0.00"),
+                settlements_paid_lkr=tx_sent_dec,
+                settlements_received_lkr=tx_recv_dec,
+                amounts_owed_to_others_lkr=owed_to,
+                amounts_owed_by_others_lkr=owed_by,
+                total_net_invested_lkr=exp_paid_dec - inc_coll_dec + tx_sent_dec - tx_recv_dec,
+                fair_share_lkr=exp_share_dec - inc_share_dec,
+                net_balance_lkr=bal_dec,
+                current_net_position_lkr=bal_dec,
+                status=status_str,
+                status_label=status_lbl,
+                amount_to_receive_lkr=to_recv,
+                amount_to_pay_lkr=to_pay,
+                expenses_paid_lkr=exp_paid_dec,
+                expense_share_lkr=exp_share_dec,
+                income_collected_lkr=inc_coll_dec,
+                income_share_lkr=inc_share_dec,
+                transfers_sent_lkr=tx_sent_dec,
+                transfers_received_lkr=tx_recv_dec,
+                pending_claims_total_lkr=pending_map.get(f.id, Decimal("0.00")),
+            )
+        )
+
+    settle_rows = (
+        await db.execute(
+            select(FounderSettlement)
+            .options(selectinload(FounderSettlement.from_founder), selectinload(FounderSettlement.to_founder))
+            .order_by(desc(FounderSettlement.created_at))
+        )
+    ).scalars().all()
+    uid_set = set()
+    for s in settle_rows:
+        if s.recorded_by_id:
+            uid_set.add(s.recorded_by_id)
+        if s.confirmed_by_id:
+            uid_set.add(s.confirmed_by_id)
+        if s.rejected_by_id:
+            uid_set.add(s.rejected_by_id)
+    user_names = await _user_names_map(db, uid_set)
+    history = [_to_settlement_record(s, user_names) for s in settle_rows]
+
+    return FounderFinancialOverview(
+        total_pool_invested_lkr=total_expenses_dec,
+        fair_share_per_founder_lkr=fair_share_dec,
+        positions=computed_positions,
+        simplified_settlement_transfers=transfers,
+        settlements_history=history,
+        total_group_expenditure_lkr=total_expenses_dec,
+        per_founder_fair_share_lkr=fair_share_dec,
+        transfers=transfers,
+        use_shared_events=True,
+    )
+
+
 async def compute_founder_financial_overview(db: AsyncSession) -> FounderFinancialOverview:
     """
-    Computes financial positions among the 4 co-founders:
-    - Founder contributions
-    - Out-of-pocket expenses paid on behalf of company
-    - Customer payments collected by the founder
-    - Withdrawals / drawings
-    - Reimbursements received
-    - Inter-founder settlements paid & received
-    Reconciles fair share (25% each) and produces direct inter-founder transfers.
+    Dispatches to the new shared-events overview when USE_SHARED_EVENTS_LEDGER is enabled;
+    otherwise falls back to the legacy overview for instant rollback.
     """
+    if settings.USE_SHARED_EVENTS_LEDGER:
+        return await compute_shared_events_overview(db)
+
     founders_query = select(Founder).order_by(Founder.created_at)
     result = await db.execute(founders_query)
     founders = result.scalars().all()
@@ -374,6 +561,10 @@ def _to_claim_response(
     c: FounderPersonalExpense,
     founder_name: str,
     category_name: Optional[str],
+    *,
+    added_by_id: Optional[str] = None,
+    added_by_name: Optional[str] = None,
+    voided_by_name: Optional[str] = None,
 ) -> PersonalExpenseClaimResponse:
     return PersonalExpenseClaimResponse(
         id=c.id,
@@ -391,7 +582,11 @@ def _to_claim_response(
         split_method=c.split_method or "EQUAL",
         split_inputs=c.split_inputs,
         approved_by_id=c.approved_by_id,
+        added_by_id=added_by_id,
+        added_by_name=added_by_name or founder_name,
         voided_at=c.voided_at,
+        voided_by_id=c.voided_by,
+        voided_by_name=voided_by_name,
         void_reason=c.void_reason,
         created_at=c.created_at,
     )
@@ -661,7 +856,7 @@ async def list_personal_expense_claims(
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(require_roles(UserRole.FOUNDER, UserRole.SUPER_ADMIN, UserRole.ACCOUNTANT))],
 ):
-    """List out-of-pocket expense claims submitted by partners."""
+    """List out-of-pocket founder expenses with who added and who voided each."""
     query = (
         select(FounderPersonalExpense)
         .options(selectinload(FounderPersonalExpense.founder))
@@ -669,15 +864,50 @@ async def list_personal_expense_claims(
     )
     result = await db.execute(query)
     claims = result.scalars().all()
+    if not claims:
+        return []
+
+    claim_ids = [c.id for c in claims]
+    event_rows = (
+        await db.execute(
+            select(SharedEvent.source_id, SharedEvent.created_by).where(
+                SharedEvent.source_type == "EXPENSE_CLAIM",
+                SharedEvent.source_id.in_(claim_ids),
+                SharedEvent.reversal_of_id.is_(None),
+            )
+        )
+    ).all()
+    event_creator_by_claim = {src_id: created_by for src_id, created_by in event_rows}
+
+    user_ids: set[str] = set()
+    for c in claims:
+        added_uid = event_creator_by_claim.get(c.id) or (c.founder.user_id if c.founder else None)
+        if added_uid:
+            user_ids.add(added_uid)
+        if c.voided_by:
+            user_ids.add(c.voided_by)
+    user_names = await _user_names_map(db, user_ids)
+
+    category_ids = {c.category_account_id for c in claims if c.category_account_id}
+    cat_map: dict[str, str] = {}
+    if category_ids:
+        cat_rows = (
+            await db.execute(select(Account.id, Account.name).where(Account.id.in_(category_ids)))
+        ).all()
+        cat_map = {aid: name for aid, name in cat_rows}
 
     response = []
     for c in claims:
-        category_acc = (await db.execute(select(Account).where(Account.id == c.category_account_id))).scalar_one_or_none()
+        added_uid = event_creator_by_claim.get(c.id) or (c.founder.user_id if c.founder else None)
+        founder_name = c.founder.display_name if c.founder else "Unknown"
         response.append(
             _to_claim_response(
                 c,
-                c.founder.display_name if c.founder else "Unknown",
-                category_acc.name if category_acc else None,
+                founder_name,
+                cat_map.get(c.category_account_id),
+                added_by_id=added_uid,
+                added_by_name=user_names.get(added_uid) if added_uid else founder_name,
+                voided_by_name=user_names.get(c.voided_by) if c.voided_by else None,
             )
         )
     return response
@@ -689,7 +919,10 @@ async def submit_personal_expense_claim(
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(require_roles(UserRole.FOUNDER, UserRole.SUPER_ADMIN))],
 ):
-    """Partner submits a personal out-of-pocket expense claim (no balance effect until approved)."""
+    """
+    Record an out-of-pocket founder expense and post it immediately to shared events
+    and the double-entry general ledger in a single transaction (no approval step).
+    """
     founder = (
         await db.execute(select(Founder).where(Founder.user_id == current_user.id))
     ).scalar_one_or_none()
@@ -708,68 +941,23 @@ async def submit_personal_expense_claim(
             detail="Invalid category_account_id.",
         )
 
-    expense_number = f"FEXP-{today_colombo().strftime('%Y%m')}-{uuid.uuid4().hex[:6].upper()}"
+    occurred_on = payload.purchase_date or today_colombo()
+    expense_number = f"FEXP-{occurred_on.strftime('%Y%m')}-{uuid.uuid4().hex[:6].upper()}"
 
     claim = FounderPersonalExpense(
         expense_number=expense_number,
         founder_id=founder.id,
-        purchase_date=payload.purchase_date or today_colombo(),
+        purchase_date=occurred_on,
         vendor=payload.vendor,
         category_account_id=payload.category_account_id,
         amount=payload.amount,
         description=payload.description,
         split_method=payload.split_method,
         split_inputs=payload.split_inputs,
-        status=ExpenseClaimStatus.SUBMITTED.value,
+        status=ExpenseClaimStatus.POSTED.value,
     )
     db.add(claim)
-    await db.commit()
-    await db.refresh(claim)
-
-    return _to_claim_response(claim, founder.display_name, category_acc.name)
-
-
-@router.post("/expenses/{claim_id}/approve", response_model=PersonalExpenseClaimResponse)
-async def approve_personal_expense_claim(
-    claim_id: str,
-    db: Annotated[AsyncSession, Depends(get_db)],
-    current_user: Annotated[User, Depends(require_roles(UserRole.FOUNDER, UserRole.SUPER_ADMIN))],
-):
-    """
-    Approve a SUBMITTED out-of-pocket expense claim (D2: approver must differ from payer).
-    Atomically posts the EXPENSE SharedEvent and balanced JE (DR Expense/Inventory, CR Current(payer)).
-    """
-    stmt = (
-        select(FounderPersonalExpense)
-        .options(selectinload(FounderPersonalExpense.founder))
-        .where(FounderPersonalExpense.id == claim_id)
-    )
-    if db.bind and db.bind.dialect.name == "postgresql":
-        stmt = stmt.with_for_update()
-    claim = (await db.execute(stmt)).scalar_one_or_none()
-    if not claim:
-        raise EntityNotFoundError("FounderPersonalExpense", claim_id)
-
-    founder = claim.founder
-    if founder.user_id == current_user.id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="A founder cannot approve their own expense claim.",
-        )
-
-    # Idempotent retry on concurrent/duplicate approval (API-04)
-    if claim.status == ExpenseClaimStatus.APPROVED.value:
-        category_acc = (await db.execute(select(Account).where(Account.id == claim.category_account_id))).scalar_one_or_none()
-        return _to_claim_response(claim, founder.display_name, category_acc.name if category_acc else None)
-
-    if claim.status != ExpenseClaimStatus.SUBMITTED.value:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=f"Cannot approve claim in '{claim.status}' state.",
-        )
-
-    entry_number = f"JE-FEXP-{claim.expense_number}"
-    description = f"Partner Expense Approval ({founder.display_name}): {claim.description}"
+    await db.flush()
 
     event = await post_shared_event(
         db,
@@ -779,56 +967,25 @@ async def approve_personal_expense_claim(
         ledger_account_id=claim.category_account_id,
         source_type="EXPENSE_CLAIM",
         source_id=claim.id,
-        description=description,
+        description=f"Partner Expense ({founder.display_name}): {claim.description}",
         occurred_on=claim.purchase_date,
         split_method=claim.split_method or "EQUAL",
         split_inputs=claim.split_inputs,
         created_by=current_user.id,
         source_document=claim.expense_number,
-        journal_entry_number=entry_number,
+        journal_entry_number=f"JE-FEXP-{claim.expense_number}",
     )
-
-    claim.status = ExpenseClaimStatus.APPROVED.value
-    claim.approved_by_id = current_user.id
-    claim.approved_at = datetime.now(timezone.utc)
     claim.journal_entry_id = event.journal_entry_id
     await db.commit()
     await db.refresh(claim)
 
-    category_acc = (await db.execute(select(Account).where(Account.id == claim.category_account_id))).scalar_one_or_none()
-    return _to_claim_response(claim, founder.display_name, category_acc.name if category_acc else None)
-
-
-@router.post("/expenses/{claim_id}/reject", response_model=PersonalExpenseClaimResponse)
-async def reject_personal_expense_claim(
-    claim_id: str,
-    db: Annotated[AsyncSession, Depends(get_db)],
-    current_user: Annotated[User, Depends(require_roles(UserRole.FOUNDER, UserRole.SUPER_ADMIN))],
-):
-    """Reject a SUBMITTED expense claim (no balance or report effect)."""
-    stmt = (
-        select(FounderPersonalExpense)
-        .options(selectinload(FounderPersonalExpense.founder))
-        .where(FounderPersonalExpense.id == claim_id)
+    return _to_claim_response(
+        claim,
+        founder.display_name,
+        category_acc.name,
+        added_by_id=current_user.id,
+        added_by_name=current_user.full_name,
     )
-    if db.bind and db.bind.dialect.name == "postgresql":
-        stmt = stmt.with_for_update()
-    claim = (await db.execute(stmt)).scalar_one_or_none()
-    if not claim:
-        raise EntityNotFoundError("FounderPersonalExpense", claim_id)
-
-    if claim.status != ExpenseClaimStatus.SUBMITTED.value:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=f"Cannot reject claim in '{claim.status}' state.",
-        )
-
-    claim.status = ExpenseClaimStatus.REJECTED.value
-    await db.commit()
-    await db.refresh(claim)
-
-    category_acc = (await db.execute(select(Account).where(Account.id == claim.category_account_id))).scalar_one_or_none()
-    return _to_claim_response(claim, claim.founder.display_name, category_acc.name if category_acc else None)
 
 
 @router.post("/expenses/{claim_id}/void", response_model=PersonalExpenseClaimResponse)
@@ -838,7 +995,7 @@ async def void_personal_expense_claim(
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(require_roles(UserRole.FOUNDER, UserRole.SUPER_ADMIN))],
 ):
-    """Void an approved expense claim by posting a reversal SharedEvent and JE."""
+    """Void a posted expense by posting a reversal SharedEvent and JE (reason required)."""
     stmt = (
         select(FounderPersonalExpense)
         .options(selectinload(FounderPersonalExpense.founder))
@@ -850,13 +1007,13 @@ async def void_personal_expense_claim(
     if not claim:
         raise EntityNotFoundError("FounderPersonalExpense", claim_id)
 
-    if claim.status == "VOIDED" or claim.voided_at is not None:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Expense claim is already voided.")
+    if claim.status == ExpenseClaimStatus.VOIDED.value or claim.voided_at is not None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Expense is already voided.")
 
-    if claim.status != ExpenseClaimStatus.APPROVED.value:
+    if claim.status not in (ExpenseClaimStatus.POSTED.value, ExpenseClaimStatus.APPROVED.value):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=f"Only APPROVED claims can be voided (current: '{claim.status}').",
+            detail=f"Only POSTED expenses can be voided (current: '{claim.status}').",
         )
 
     event = (
@@ -871,7 +1028,7 @@ async def void_personal_expense_claim(
     if not event:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="No posted shared event found for this expense claim.",
+            detail="No posted shared event found for this expense.",
         )
 
     await reverse_shared_event(
@@ -881,15 +1038,24 @@ async def void_personal_expense_claim(
         reversed_by=current_user.id,
     )
 
-    claim.status = "VOIDED"
+    claim.status = ExpenseClaimStatus.VOIDED.value
     claim.voided_at = datetime.now(timezone.utc)
     claim.voided_by = current_user.id
-    claim.void_reason = payload.reason.strip()
+    claim.void_reason = payload.reason
     await db.commit()
     await db.refresh(claim)
 
+    added_uid = event.created_by or (claim.founder.user_id if claim.founder else None)
+    user_names = await _user_names_map(db, {added_uid, current_user.id})
     category_acc = (await db.execute(select(Account).where(Account.id == claim.category_account_id))).scalar_one_or_none()
-    return _to_claim_response(claim, claim.founder.display_name, category_acc.name if category_acc else None)
+    return _to_claim_response(
+        claim,
+        claim.founder.display_name,
+        category_acc.name if category_acc else None,
+        added_by_id=added_uid,
+        added_by_name=user_names.get(added_uid) if added_uid else claim.founder.display_name,
+        voided_by_name=user_names.get(current_user.id, current_user.full_name),
+    )
 
 
 @router.post("/expenses/{claim_id}/reimburse")
