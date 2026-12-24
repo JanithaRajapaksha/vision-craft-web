@@ -75,20 +75,17 @@ Detailed architectural blueprints are available in the repository:
 ### Backend Setup
 ```bash
 cd back-end
-python3 -m venv venv
-source venv/bin/activate
-pip install -r requirements.txt
+uv sync
 cp ../.env.example .env
 # Edit .env with your local PostgreSQL and Redis credentials
-alembic upgrade head
-uvicorn app.main:app --reload --port 8000
+uv run alembic upgrade head
+uv run uvicorn app.main:app --reload --port 8000
 ```
 
 ### Celery Background Worker Setup
 ```bash
 cd back-end
-source venv/bin/activate
-celery -A app.tasks.celery_app worker --loglevel=info -Q slicing,pdf,default
+uv run celery -A app.tasks.celery_app worker --loglevel=info -Q slicing,pdf,default
 ```
 
 ### Frontend Setup
