@@ -905,7 +905,7 @@ async def record_order_payment(
     order_id: str,
     payload: RecordPaymentRequest,
     db: Annotated[AsyncSession, Depends(get_db)],
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(require_roles(UserRole.FOUNDER, UserRole.SUPER_ADMIN))],
 ):
     """Update payment status (UNPAID, PARTIALLY_PAID, PAID) and record receipt method with founder ledger tracking."""
     query = (

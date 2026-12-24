@@ -252,7 +252,7 @@ export default function OrdersPage() {
         },
         body: JSON.stringify({
           payment_status: isFullyPaid ? "PAID" : "PARTIALLY_PAID",
-          paid_amount_lkr: totalPaid,
+          paid_amount_lkr: entered,
           payment_method: selectedMethod,
           payment_collected_by: selectedCollector,
         }),

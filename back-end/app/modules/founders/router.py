@@ -571,7 +571,7 @@ async def list_founders(
 @router.get("/expenses", response_model=List[PersonalExpenseClaimResponse])
 async def list_personal_expense_claims(
     db: Annotated[AsyncSession, Depends(get_db)],
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(require_roles(UserRole.FOUNDER, UserRole.SUPER_ADMIN, UserRole.ACCOUNTANT))],
 ):
     """List out-of-pocket expense claims submitted by partners."""
     query = (

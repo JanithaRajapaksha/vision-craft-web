@@ -379,7 +379,6 @@ async def test_d4_settlement_starts_pending_and_only_recipient_confirms(async_cl
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(strict=True, reason="Security: Any authenticated customer can record order payments")
 async def test_rbac_customer_cannot_record_payment(async_client: AsyncClient):
     h_f = await _login(async_client, "janitha@visioncraft.lk")
     h_c = await _register_customer(async_client, "attacker@example.com")
@@ -393,7 +392,6 @@ async def test_rbac_customer_cannot_record_payment(async_client: AsyncClient):
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(strict=True, reason="Security: Any authenticated customer can list founder expense claims")
 async def test_rbac_customer_cannot_list_founder_expenses(async_client: AsyncClient):
     h_c = await _register_customer(async_client, "snooper@example.com")
     res = await async_client.get("/api/v1/founders/expenses", headers=h_c)
