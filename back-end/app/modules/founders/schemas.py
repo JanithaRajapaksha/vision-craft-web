@@ -2,7 +2,18 @@
 from datetime import date, datetime
 from decimal import Decimal
 from typing import List, Optional
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import BaseModel, Field, ConfigDict, field_validator
+
+
+def _validate_two_decimals(v: Decimal) -> Decimal:
+    cents = v * 100
+    if cents != cents.to_integral_value():
+        raise ValueError("Amount cannot have more than 2 decimal places.")
+    return v.quantize(Decimal("0.01"))
+
+
+class VoidReasonRequest(BaseModel):
+    reason: str = Field(..., min_length=2)
 
 
 class FounderSummary(BaseModel):
@@ -24,6 +35,13 @@ class PersonalExpenseClaimCreate(BaseModel):
     amount: Decimal = Field(gt=0, description="Amount in LKR paid from personal funds")
     description: str
     purchase_date: Optional[date] = None
+    split_method: str = "EQUAL"
+    split_inputs: Optional[dict] = None
+
+    @field_validator("amount")
+    @classmethod
+    def check_amount_precision(cls, v: Decimal) -> Decimal:
+        return _validate_two_decimals(v)
 
 
 class PersonalExpenseClaimResponse(BaseModel):
@@ -39,6 +57,11 @@ class PersonalExpenseClaimResponse(BaseModel):
     receipt_file_path: Optional[str] = None
     status: str
     purchase_date: date
+    split_method: Optional[str] = "EQUAL"
+    split_inputs: Optional[dict] = None
+    approved_by_id: Optional[str] = None
+    voided_at: Optional[datetime] = None
+    void_reason: Optional[str] = None
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
@@ -98,6 +121,9 @@ class FounderSettlementRecord(BaseModel):
     recorded_by_name: Optional[str] = None
     confirmed_by_name: Optional[str] = None
     confirmed_at: Optional[datetime] = None
+    rejected_by_name: Optional[str] = None
+    rejected_at: Optional[datetime] = None
+    reject_reason: Optional[str] = None
     created_at: datetime
 
 
@@ -107,7 +133,12 @@ class CreateSettlementRequest(BaseModel):
     amount_lkr: Decimal = Field(..., gt=0)
     settlement_date: Optional[date] = None
     description: str = Field(..., min_length=2)
-    confirmed: bool = True
+    confirmed: bool = False  # Ignored: settlements always start PENDING (D4)
+
+    @field_validator("amount_lkr")
+    @classmethod
+    def check_amount_precision(cls, v: Decimal) -> Decimal:
+        return _validate_two_decimals(v)
 
 
 class CreateContributionRequest(BaseModel):

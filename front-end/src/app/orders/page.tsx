@@ -125,7 +125,23 @@ interface Quotation {
   invoice?: Invoice;
 }
 
-const PARTNERS = ["Janitha", "Melanka", "Lalitha", "Thakshila"];
+interface FounderOption {
+  id: string;
+  user_id: string;
+  display_name: string;
+}
+
+interface PaymentReceipt {
+  id: string;
+  receipt_number: string;
+  collected_by_founder_id: string;
+  collected_by_name?: string;
+  amount: string;
+  payment_method: string;
+  payment_date: string;
+  voided_at?: string;
+  void_reason?: string;
+}
 
 export default function OrdersPage() {
   const router = useRouter();
@@ -138,6 +154,7 @@ export default function OrdersPage() {
   const [orders, setOrders] = useState<Order[]>([]);
   const [quotations, setQuotations] = useState<Quotation[]>([]);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
+  const [founders, setFounders] = useState<FounderOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [filterStatus, setFilterStatus] = useState<string>("ALL");
@@ -147,8 +164,11 @@ export default function OrdersPage() {
   // Payment Collection Modal State
   const [paymentModalOrder, setPaymentModalOrder] = useState<Order | null>(null);
   const [paymentAmount, setPaymentAmount] = useState<string>("");
-  const [selectedCollector, setSelectedCollector] = useState<string>("Janitha");
+  const [selectedCollectorId, setSelectedCollectorId] = useState<string>("");
   const [selectedMethod, setSelectedMethod] = useState<string>("Bank Transfer");
+  const [paymentReceivedOn, setPaymentReceivedOn] = useState<string>(() => new Date().toISOString().slice(0, 10));
+  const [paymentIdempotencyKey, setPaymentIdempotencyKey] = useState<string>("");
+  const [paymentReceipts, setPaymentReceipts] = useState<PaymentReceipt[]>([]);
 
   // Order Technical Review Modal State
   const [selectedReviewOrder, setSelectedReviewOrder] = useState<Order | null>(null);
@@ -201,10 +221,75 @@ export default function OrdersPage() {
       // 3. Invoices
       const invRes = await fetch("/api/v1/commercial/invoices?limit=100", { headers });
       if (invRes.ok) setInvoices(await invRes.json());
+
+      // 4. Founders (for strict collected_by_founder_id selection)
+      const fRes = await fetch("/api/v1/founders", { headers });
+      if (fRes.ok) {
+        const fData: FounderOption[] = await fRes.json();
+        setFounders(fData);
+        if (fData.length > 0 && !selectedCollectorId) {
+          setSelectedCollectorId(fData[0].id);
+        }
+      }
     } catch (err) {
       console.error("Failed to load commercial data:", err);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const openPaymentModal = async (order: Order, balance: number) => {
+    setPaymentModalOrder(order);
+    setPaymentAmount(balance.toFixed(2));
+    setPaymentReceivedOn(new Date().toISOString().slice(0, 10));
+    setPaymentIdempotencyKey(
+      typeof crypto !== "undefined" && crypto.randomUUID
+        ? crypto.randomUUID()
+        : `pay-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+    );
+    if (!selectedCollectorId && founders.length > 0) {
+      const me = founders.find((f) => f.user_id === currentUser?.id);
+      setSelectedCollectorId(me ? me.id : founders[0].id);
+    }
+    try {
+      const token = getStoredToken();
+      const res = await fetch(`/api/v1/commercial/orders/${order.id}/payments`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) setPaymentReceipts(await res.json());
+      else setPaymentReceipts([]);
+    } catch {
+      setPaymentReceipts([]);
+    }
+  };
+
+  const handleVoidReceipt = async (receiptId: string) => {
+    const reason = prompt("Enter reason to void this payment receipt:");
+    if (!reason || reason.trim().length < 2) return;
+    try {
+      const token = getStoredToken();
+      const res = await fetch(`/api/v1/commercial/payments/${receiptId}/void`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ reason: reason.trim() }),
+      });
+      if (!res.ok) {
+        const err = await res.json();
+        throw new Error(err.detail || "Failed to void receipt.");
+      }
+      const updated: Order = await res.json();
+      setOrders((prev) => prev.map((o) => (o.id === updated.id ? updated : o)));
+      setPaymentModalOrder(updated);
+      const rcptRes = await fetch(`/api/v1/commercial/orders/${updated.id}/payments`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (rcptRes.ok) setPaymentReceipts(await rcptRes.json());
+      fetchAllData();
+    } catch (err: any) {
+      alert(err.message || "Could not void payment.");
     }
   };
 
@@ -231,30 +316,29 @@ export default function OrdersPage() {
     }
   };
 
-  // Submit Payment Collection (Supports Partial & Full Payments)
+  // Submit Payment Collection (Supports Partial & Full Payments via Shared Events)
   const handleSubmitPayment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!paymentModalOrder) return;
+    if (!selectedCollectorId) {
+      alert("Please select the founder who collected the payment.");
+      return;
+    }
     setUpdatingId(paymentModalOrder.id);
     try {
       const token = getStoredToken();
-      const entered = parseFloat(paymentAmount) || 0;
-      const prevPaid = parseFloat(paymentModalOrder.paid_amount_lkr || "0");
-      const totalPaid = prevPaid + entered;
-      const totalOrder = parseFloat(paymentModalOrder.total_amount_lkr);
-      const isFullyPaid = totalPaid >= totalOrder;
-
-      const res = await fetch(`/api/v1/commercial/orders/${paymentModalOrder.id}/payment`, {
-        method: "PATCH",
+      const res = await fetch(`/api/v1/commercial/orders/${paymentModalOrder.id}/record-payment`, {
+        method: "POST",
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
-          payment_status: isFullyPaid ? "PAID" : "PARTIALLY_PAID",
-          paid_amount_lkr: entered,
+          amount: paymentAmount.trim(),
+          collected_by_founder_id: selectedCollectorId,
           payment_method: selectedMethod,
-          payment_collected_by: selectedCollector,
+          received_on: paymentReceivedOn,
+          idempotency_key: paymentIdempotencyKey,
         }),
       });
       if (!res.ok) {
@@ -264,6 +348,7 @@ export default function OrdersPage() {
       const updated: Order = await res.json();
       setOrders((prev) => prev.map((o) => (o.id === paymentModalOrder.id ? updated : o)));
       setPaymentModalOrder(null);
+      setPaymentReceipts([]);
       fetchAllData();
     } catch (err: any) {
       alert(err.message || "Failed to record payment.");
@@ -627,10 +712,7 @@ export default function OrdersPage() {
                                   {order.payment_status !== "PAID" && (
                                     <button
                                       type="button"
-                                      onClick={() => {
-                                        setPaymentModalOrder(order);
-                                        setPaymentAmount(balance.toFixed(2));
-                                      }}
+                                      onClick={() => openPaymentModal(order, balance)}
                                       className="px-2 py-0.5 bg-blue-600 hover:bg-blue-500 text-white rounded text-[10px] font-bold cursor-pointer"
                                     >
                                       Record Payment
@@ -1156,20 +1238,62 @@ export default function OrdersPage() {
 
               <div>
                 <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                  Collected By (Partner)
+                  Received Date
+                </label>
+                <input
+                  type="date"
+                  required
+                  value={paymentReceivedOn}
+                  onChange={(e) => setPaymentReceivedOn(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg font-medium focus:ring-2 focus:ring-blue-500 focus:outline-none bg-white"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                  Collected By (Founder) <span className="text-rose-500">*</span>
                 </label>
                 <select
-                  value={selectedCollector}
-                  onChange={(e) => setSelectedCollector(e.target.value)}
+                  required
+                  value={selectedCollectorId}
+                  onChange={(e) => setSelectedCollectorId(e.target.value)}
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg font-medium focus:ring-2 focus:ring-blue-500 focus:outline-none bg-white"
                 >
-                  {PARTNERS.map((p) => (
-                    <option key={p} value={p}>
-                      {p}
+                  <option value="">Select founder...</option>
+                  {founders.map((f) => (
+                    <option key={f.id} value={f.id}>
+                      {f.display_name}
                     </option>
                   ))}
                 </select>
               </div>
+
+              {paymentReceipts.length > 0 && (
+                <div className="border-t border-slate-200 pt-3 space-y-1.5">
+                  <div className="text-[10px] font-bold uppercase text-slate-500">Existing Receipts</div>
+                  {paymentReceipts.map((r) => (
+                    <div key={r.id} className="flex items-center justify-between bg-slate-50 px-2.5 py-1.5 rounded-lg border border-slate-200 text-[11px]">
+                      <div>
+                        <span className={`font-mono font-bold ${r.voided_at ? "line-through text-slate-400" : "text-slate-800"}`}>
+                          {r.receipt_number} • {formatLKR(r.amount)}
+                        </span>
+                        <span className="block text-[10px] text-slate-500">
+                          {r.collected_by_name} • {r.payment_method} {r.voided_at ? `(Voided: ${r.void_reason})` : ""}
+                        </span>
+                      </div>
+                      {!r.voided_at && (
+                        <button
+                          type="button"
+                          onClick={() => handleVoidReceipt(r.id)}
+                          className="px-2 py-0.5 text-[10px] font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 rounded cursor-pointer"
+                        >
+                          Void
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
 
               <div className="flex justify-end space-x-2 pt-2">
                 <button

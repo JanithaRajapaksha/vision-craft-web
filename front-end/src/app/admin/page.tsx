@@ -106,7 +106,7 @@ interface FounderSettlementRecord {
   amount_lkr: string;
   settlement_date: string;
   description: string;
-  status: "PENDING" | "CONFIRMED";
+  status: "PENDING" | "CONFIRMED" | "REJECTED";
   confirmed_by_name?: string;
   confirmed_at?: string;
   created_at: string;
@@ -139,11 +139,27 @@ interface IncomeExpensesSummary {
   expense_breakdown: IncomeExpenseBreakdown[];
 }
 
+interface ExpenseClaim {
+  id: string;
+  expense_number: string;
+  founder_id: string;
+  founder_name: string;
+  vendor: string;
+  category_account_name?: string;
+  amount: string;
+  description: string;
+  status: string;
+  purchase_date: string;
+  void_reason?: string;
+}
+
 export default function DashboardPage() {
   const router = useRouter();
   const [currentPartner, setCurrentPartner] = useState("Janitha");
   const [isExpenseModalOpen, setIsExpenseModalOpen] = useState(false);
   const [founders, setFounders] = useState<FounderSummary[]>([]);
+  const [currentFounderId, setCurrentFounderId] = useState<string>("");
+  const [expenseClaims, setExpenseClaims] = useState<ExpenseClaim[]>([]);
   const [settlementOverview, setSettlementOverview] = useState<FounderFinancialOverview | null>(null);
   const [mySettlement, setMySettlement] = useState<FounderSettlementPosition | null>(null);
   const [accounts, setAccounts] = useState<AccountItem[]>([]);
@@ -167,12 +183,13 @@ export default function DashboardPage() {
 
   // Form State for Quick Expense
   const [expenseType, setExpenseType] = useState<"company" | "partner">("company");
+  const [directPayerFounderId, setDirectPayerFounderId] = useState<string>("");
   const [selectedPartnerName, setSelectedPartnerName] = useState("Janitha");
   const [vendor, setVendor] = useState("");
   const [amount, setAmount] = useState("");
   const [description, setDescription] = useState("");
   const [selectedExpenseAccount, setSelectedExpenseAccount] = useState("6010"); // Rent & Utilities
-  const [selectedPaymentAccount, setSelectedPaymentAccount] = useState("1011"); // Bank
+  const [selectedPaymentAccount, setSelectedPaymentAccount] = useState("1011"); // Legacy/unused
 
   // Fetch initial data
   const fetchData = async () => {
@@ -198,12 +215,25 @@ export default function DashboardPage() {
       // 1. Fetch Founders
       const foundersRes = await fetch("/api/v1/founders", { headers });
       if (foundersRes.ok) {
-        const fData = await foundersRes.json();
+        const fData: FounderSummary[] = await foundersRes.json();
         setFounders(fData);
-        if (fData.length >= 2) {
-          setSettlementFromId(fData[0].id);
-          setSettlementToId(fData[1].id);
+        const me = fData.find((f) => f.user_id === user.id);
+        if (me) {
+          setCurrentFounderId(me.id);
+          setDirectPayerFounderId((prev) => prev || me.id);
+        } else if (fData.length > 0) {
+          setDirectPayerFounderId((prev) => prev || fData[0].id);
         }
+        if (fData.length >= 2) {
+          setSettlementFromId((prev) => prev || (me ? me.id : fData[0].id));
+          setSettlementToId((prev) => prev || (fData.find((f) => f.id !== (me?.id || fData[0].id))?.id || fData[1].id));
+        }
+      }
+
+      // 1b. Fetch Founder Expense Claims
+      const claimsRes = await fetch("/api/v1/founders/expenses", { headers });
+      if (claimsRes.ok) {
+        setExpenseClaims(await claimsRes.json());
       }
 
       // 2. Fetch Accounts
@@ -271,11 +301,98 @@ export default function DashboardPage() {
         method: "POST",
         headers: { Authorization: `Bearer ${token}` },
       });
-      if (!res.ok) throw new Error("Failed to confirm settlement");
-      setFeedbackMessage({ type: "success", text: "Settlement confirmed successfully!" });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.detail || "Failed to confirm settlement");
+      }
+      setFeedbackMessage({ type: "success", text: "Settlement confirmed and transfer posted!" });
       fetchData();
     } catch (err: any) {
       setFeedbackMessage({ type: "error", text: err.message || "Could not confirm settlement." });
+    }
+  };
+
+  const handleRejectSettlement = async (settlementId: string) => {
+    const reason = prompt("Reason for rejecting this settlement:");
+    if (!reason || reason.trim().length < 2) return;
+    try {
+      const token = getStoredToken();
+      const res = await fetch(`/api/v1/founders/settlements/${settlementId}/reject`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ reason: reason.trim() }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.detail || "Failed to reject settlement");
+      }
+      setFeedbackMessage({ type: "success", text: "Settlement rejected." });
+      fetchData();
+    } catch (err: any) {
+      setFeedbackMessage({ type: "error", text: err.message || "Could not reject settlement." });
+    }
+  };
+
+  const handleApproveClaim = async (claimId: string) => {
+    try {
+      const token = getStoredToken();
+      const res = await fetch(`/api/v1/founders/expenses/${claimId}/approve`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.detail || "Failed to approve claim");
+      }
+      setFeedbackMessage({ type: "success", text: "Expense claim approved and posted!" });
+      fetchData();
+    } catch (err: any) {
+      setFeedbackMessage({ type: "error", text: err.message || "Could not approve claim." });
+    }
+  };
+
+  const handleRejectClaim = async (claimId: string) => {
+    try {
+      const token = getStoredToken();
+      const res = await fetch(`/api/v1/founders/expenses/${claimId}/reject`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.detail || "Failed to reject claim");
+      }
+      setFeedbackMessage({ type: "success", text: "Expense claim rejected." });
+      fetchData();
+    } catch (err: any) {
+      setFeedbackMessage({ type: "error", text: err.message || "Could not reject claim." });
+    }
+  };
+
+  const handleVoidClaim = async (claimId: string) => {
+    const reason = prompt("Reason for voiding this approved expense claim:");
+    if (!reason || reason.trim().length < 2) return;
+    try {
+      const token = getStoredToken();
+      const res = await fetch(`/api/v1/founders/expenses/${claimId}/void`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ reason: reason.trim() }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.detail || "Failed to void claim");
+      }
+      setFeedbackMessage({ type: "success", text: "Expense claim voided via reversal event." });
+      fetchData();
+    } catch (err: any) {
+      setFeedbackMessage({ type: "error", text: err.message || "Could not void claim." });
     }
   };
 
@@ -298,9 +415,8 @@ export default function DashboardPage() {
         body: JSON.stringify({
           from_founder_id: settlementFromId,
           to_founder_id: settlementToId,
-          amount_lkr: parseFloat(settlementAmount),
+          amount_lkr: settlementAmount.trim(),
           description: settlementDescription.trim() || "Founder-to-founder equalization settlement",
-          confirmed: true,
         }),
       });
       if (!res.ok) {
@@ -310,7 +426,7 @@ export default function DashboardPage() {
       setIsRecordSettlementModalOpen(false);
       setSettlementAmount("");
       setSettlementDescription("");
-      setFeedbackMessage({ type: "success", text: "Settlement successfully recorded and confirmed!" });
+      setFeedbackMessage({ type: "success", text: "Settlement proposed (PENDING). The recipient must confirm it to post the transfer." });
       fetchData();
     } catch (err: any) {
       alert("Error: " + err.message);
@@ -337,21 +453,23 @@ export default function DashboardPage() {
       };
 
       const expenseAcc = accounts.find((a) => a.code === selectedExpenseAccount);
-      const paymentAcc = accounts.find((a) => a.code === selectedPaymentAccount);
 
-      if (!expenseAcc || !paymentAcc) {
-        throw new Error("Selected accounts could not be verified in the Chart of Accounts.");
+      if (!expenseAcc) {
+        throw new Error("Selected expense account could not be verified in the Chart of Accounts.");
       }
 
       if (expenseType === "company") {
-        // Direct Company Expense
+        if (!directPayerFounderId) {
+          throw new Error("Please select which founder paid this direct expense.");
+        }
+        // Direct Company Expense (D8: posts immediately with required payer)
         const res = await fetch("/api/v1/accounting/expenses/quick", {
           method: "POST",
           headers,
           body: JSON.stringify({
             expense_account_id: expenseAcc.id,
-            payment_account_id: paymentAcc.id,
-            amount: parseFloat(amount),
+            paid_by_founder_id: directPayerFounderId,
+            amount: amount.trim(),
             vendor,
             description,
             receipt_reference: "Direct-Receipt",
@@ -365,18 +483,18 @@ export default function DashboardPage() {
 
         setFeedbackMessage({
           type: "success",
-          text: `Successfully recorded LKR ${parseFloat(amount).toLocaleString()} expense to ${vendor}!`,
+          text: `Successfully recorded LKR ${parseFloat(amount).toLocaleString()} direct expense to ${vendor}!`,
         });
       } else {
-        // Partner Personal Out-of-Pocket Claim
+        // Partner Personal Out-of-Pocket Claim (D1 & D2: saved PENDING; another founder approves)
         const res = await fetch("/api/v1/founders/expenses", {
           method: "POST",
           headers,
           body: JSON.stringify({
             vendor,
             category_account_id: expenseAcc.id,
-            amount: parseFloat(amount),
-            description: `${description} (Paid personal by ${selectedPartnerName})`,
+            amount: amount.trim(),
+            description,
           }),
         });
 
@@ -385,16 +503,9 @@ export default function DashboardPage() {
           throw new Error(errData.detail || "Failed to submit partner claim");
         }
 
-        const claim = await res.json();
-        // Automatically approve for demonstration
-        await fetch(`/api/v1/founders/expenses/${claim.id}/approve`, {
-          method: "POST",
-          headers,
-        });
-
         setFeedbackMessage({
           type: "success",
-          text: `Recorded out-of-pocket expense for ${selectedPartnerName}. Liability 'Due to ${selectedPartnerName}' updated!`,
+          text: "Expense claim submitted as PENDING. Another founder must approve it before it affects balances.",
         });
       }
 
@@ -939,14 +1050,31 @@ export default function DashboardPage() {
                               <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
                                 Confirmed
                               </span>
+                            ) : sh.status === "REJECTED" ? (
+                              <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
+                                Rejected
+                              </span>
+                            ) : sh.to_founder_id === currentFounderId ? (
+                              <div className="inline-flex items-center space-x-1">
+                                <button
+                                  type="button"
+                                  onClick={() => handleConfirmSettlement(sh.id)}
+                                  className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 cursor-pointer"
+                                >
+                                  Confirm
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleRejectSettlement(sh.id)}
+                                  className="px-2 py-0.5 rounded text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 cursor-pointer"
+                                >
+                                  Reject
+                                </button>
+                              </div>
                             ) : (
-                              <button
-                                type="button"
-                                onClick={() => handleConfirmSettlement(sh.id)}
-                                className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200 hover:bg-amber-100 cursor-pointer"
-                              >
-                                Confirm Settlement
-                              </button>
+                              <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">
+                                Pending ({sh.to_founder_name})
+                              </span>
                             )}
                           </td>
                         </tr>
@@ -997,6 +1125,107 @@ export default function DashboardPage() {
               <div className="text-[11px] text-slate-500 mt-1">
                 Raw materials & electronic components
               </div>
+            </div>
+          </div>
+
+          {/* Founder Expense Claims (Pending Approval / Approved / Void) */}
+          <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+            <div className="p-4 border-b border-slate-200 flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">Founder Expense Claims</h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Pending claims require approval by another founder (no self-approval). To repay a founder, use &ldquo;Record Founder Settlement&rdquo; (&ldquo;Settle up&rdquo;).
+                </p>
+              </div>
+              <span className="text-xs bg-slate-100 text-slate-700 px-2.5 py-1 rounded-md font-medium">
+                {expenseClaims.length} Claims
+              </span>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-slate-50 text-slate-600 uppercase tracking-wider text-[10px] font-semibold border-b border-slate-200">
+                  <tr>
+                    <th className="py-2.5 px-4">Ref #</th>
+                    <th className="py-2.5 px-4">Date</th>
+                    <th className="py-2.5 px-4">Founder</th>
+                    <th className="py-2.5 px-4">Vendor / Description</th>
+                    <th className="py-2.5 px-4 text-right">Amount</th>
+                    <th className="py-2.5 px-4 text-center">Status</th>
+                    <th className="py-2.5 px-4 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {expenseClaims.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="py-6 text-center text-slate-400">
+                        No founder expense claims recorded yet.
+                      </td>
+                    </tr>
+                  ) : (
+                    expenseClaims.map((claim) => {
+                      const isOwnClaim = claim.founder_id === currentFounderId;
+                      return (
+                        <tr key={claim.id} className="hover:bg-slate-50">
+                          <td className="py-2.5 px-4 font-mono font-semibold text-slate-900">{claim.expense_number}</td>
+                          <td className="py-2.5 px-4 text-slate-500">{new Date(claim.purchase_date).toLocaleDateString()}</td>
+                          <td className="py-2.5 px-4 font-medium text-slate-800">{claim.founder_name}</td>
+                          <td className="py-2.5 px-4 text-slate-700">
+                            <span className="font-semibold">{claim.vendor}</span> — {claim.description}
+                            {claim.void_reason && (
+                              <span className="block text-[10px] text-rose-600">Voided: {claim.void_reason}</span>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-4 text-right font-mono font-bold text-slate-900">{formatLKR(claim.amount)}</td>
+                          <td className="py-2.5 px-4 text-center">
+                            <span className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
+                              claim.status === "APPROVED"
+                                ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                : claim.status === "SUBMITTED"
+                                ? "bg-amber-50 text-amber-700 border-amber-200"
+                                : claim.status === "VOIDED" || claim.status === "REJECTED"
+                                ? "bg-rose-50 text-rose-700 border-rose-200"
+                                : "bg-slate-100 text-slate-600 border-slate-200"
+                            }`}>
+                              {claim.status}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-4 text-right space-x-1">
+                            {claim.status === "SUBMITTED" && (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={isOwnClaim}
+                                  title={isOwnClaim ? "Another founder must approve your claim" : "Approve & post"}
+                                  onClick={() => handleApproveClaim(claim.id)}
+                                  className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                                >
+                                  Approve
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleRejectClaim(claim.id)}
+                                  className="px-2 py-0.5 rounded text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 cursor-pointer"
+                                >
+                                  Reject
+                                </button>
+                              </>
+                            )}
+                            {claim.status === "APPROVED" && (
+                              <button
+                                type="button"
+                                onClick={() => handleVoidClaim(claim.id)}
+                                className="px-2 py-0.5 rounded text-[10px] font-bold text-rose-700 bg-rose-50 border border-rose-200 hover:bg-rose-100 cursor-pointer"
+                              >
+                                Void
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
             </div>
           </div>
 
@@ -1154,20 +1383,27 @@ export default function DashboardPage() {
                 </div>
               </div>
 
-              {expenseType === "partner" && (
+              {expenseType === "partner" ? (
+                <div className="p-2.5 bg-blue-50 border border-blue-200 rounded-md text-[11px] text-blue-900">
+                  Submitted under your logged-in founder account as <strong>PENDING</strong>. Another founder must approve it before balances update.
+                </div>
+              ) : (
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">
-                    Which Partner Paid?
+                    Paid By Founder <span className="text-rose-500">*</span>
                   </label>
                   <select
-                    value={selectedPartnerName}
-                    onChange={(e) => setSelectedPartnerName(e.target.value)}
+                    required
+                    value={directPayerFounderId}
+                    onChange={(e) => setDirectPayerFounderId(e.target.value)}
                     className="w-full border border-slate-300 rounded-md p-2 bg-white text-slate-800"
                   >
-                    <option value="Janitha">Janitha</option>
-                    <option value="Lalitha">Lalitha</option>
-                    <option value="Thakshila">Thakshila</option>
-                    <option value="Melanka">Melanka</option>
+                    <option value="">Select founder...</option>
+                    {founders.map((f) => (
+                      <option key={f.id} value={f.id}>
+                        {f.display_name}
+                      </option>
+                    ))}
                   </select>
                 </div>
               )}
@@ -1220,21 +1456,9 @@ export default function DashboardPage() {
                 </select>
               </div>
 
-              {expenseType === "company" && (
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">
-                    Payment Method (Credit Account)
-                  </label>
-                  <select
-                    value={selectedPaymentAccount}
-                    onChange={(e) => setSelectedPaymentAccount(e.target.value)}
-                    className="w-full border border-slate-300 rounded-md p-2 bg-white text-slate-800"
-                  >
-                    <option value="1011">1011 - Company Operating Account</option>
-                    <option value="1010">1010 - Petty Cash on Hand</option>
-                  </select>
-                </div>
-              )}
+              <div className="p-2.5 bg-slate-50 border border-slate-200 rounded-md text-[11px] text-slate-600">
+                Debits the selected expense/inventory account and credits the paying founder&apos;s current account immediately.
+              </div>
 
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">

@@ -71,35 +71,38 @@ async def test_founder_personal_expense_and_reimbursement_lifecycle(async_client
     assert claim["status"] == "SUBMITTED"
     claim_id = claim["id"]
 
-    # 3. Approve claim -> Posts journal entry (DR Filaments 5010, CR Due to Thakshila 2053)
+    # 3. Another founder (Janitha) approves claim -> Posts JE (DR Filaments 5010, CR Current(Thakshila) 2053)
+    approver_login = await async_client.post(
+        "/api/v1/auth/login",
+        json={"email": "janitha@visioncraft.lk", "password": "Password123!"},
+    )
+    approver_headers = {"Authorization": f"Bearer {approver_login.json()['access_token']}"}
+    # Self-approval is blocked (D2)
+    self_approve = await async_client.post(f"/api/v1/founders/expenses/{claim_id}/approve", headers=headers)
+    assert self_approve.status_code == 403
+
     approve_resp = await async_client.post(
         f"/api/v1/founders/expenses/{claim_id}/approve",
-        headers=headers,
+        headers=approver_headers,
     )
     assert approve_resp.status_code == 200
     assert approve_resp.json()["status"] == "APPROVED"
 
-    # Verify Thakshila's due reimbursement balance is now LKR 12,000.00
+    # Verify Thakshila's due balance is now LKR 12,000.00
     founders_resp = await async_client.get("/api/v1/founders", headers=headers)
     thakshila = next(f for f in founders_resp.json() if f["display_name"] == "Thakshila")
     assert Decimal(str(thakshila["amount_due_reimbursement"])) == Decimal("12000.00")
 
-    # 4. Company reimburses Thakshila via Bank transfer
+    # 4. Retired /reimburse endpoint returns 410 Gone (C1)
     reimb_resp = await async_client.post(
         f"/api/v1/founders/expenses/{claim_id}/reimburse",
-        headers=headers,
+        headers=approver_headers,
         json={
             "payment_account_id": bank_acc_id,
             "reference_number": "TXN-BANK-998822",
         },
     )
-    assert reimb_resp.status_code == 200
-    assert reimb_resp.json()["status"] == "REIMBURSED"
-
-    # Verify Thakshila's due reimbursement balance has cleanly returned to 0.00 LKR!
-    founders_resp2 = await async_client.get("/api/v1/founders", headers=headers)
-    thakshila2 = next(f for f in founders_resp2.json() if f["display_name"] == "Thakshila")
-    assert Decimal(str(thakshila2["amount_due_reimbursement"])) == Decimal("0.00")
+    assert reimb_resp.status_code == 410
 
 
 @pytest.mark.asyncio

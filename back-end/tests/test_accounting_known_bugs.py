@@ -130,7 +130,6 @@ async def test_c2_direct_expense_updates_payer_balance(async_client: AsyncClient
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(strict=True, reason="C3: Resetting order to UNPAID keeps receipts, income, and PAID invoice")
 async def test_c3_reset_unpaid_voids_receipts_and_reverts_invoice(async_client: AsyncClient):
     h_a = await _login(async_client, "janitha@visioncraft.lk")
     order = await _create_pcb_order(async_client, h_a, area_cm2=100.0)
@@ -153,7 +152,6 @@ async def test_c3_reset_unpaid_voids_receipts_and_reverts_invoice(async_client: 
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(strict=True, reason="C4: Unknown collector silently falls back to first founder")
 async def test_c4_unknown_collector_rejected_422(async_client: AsyncClient):
     h_a = await _login(async_client, "janitha@visioncraft.lk")
     order = await _create_pcb_order(async_client, h_a)
@@ -236,7 +234,6 @@ async def test_h1_pending_claim_does_not_affect_balances_or_reports(async_client
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(strict=True, reason="H2: PAID with smaller amount marks order fully paid")
 async def test_h2_paid_with_smaller_amount_does_not_mark_order_paid(async_client: AsyncClient):
     h_a = await _login(async_client, "janitha@visioncraft.lk")
     order = await _create_pcb_order(async_client, h_a, area_cm2=100.0)  # total 1500
@@ -250,7 +247,6 @@ async def test_h2_paid_with_smaller_amount_does_not_mark_order_paid(async_client
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(strict=True, reason="H2: Overpayment above order total is not rejected")
 async def test_h2_overpayment_rejected(async_client: AsyncClient):
     h_a = await _login(async_client, "janitha@visioncraft.lk")
     order = await _create_pcb_order(async_client, h_a, area_cm2=100.0)  # total 1500
@@ -263,7 +259,6 @@ async def test_h2_overpayment_rejected(async_client: AsyncClient):
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(strict=True, reason="Precision: More than 2 decimal places is accepted")
 async def test_payment_three_decimal_places_rejected(async_client: AsyncClient):
     h_a = await _login(async_client, "janitha@visioncraft.lk")
     order = await _create_pcb_order(async_client, h_a, area_cm2=100.0)
@@ -300,7 +295,6 @@ async def test_m2_weekly_period_is_seven_days(async_client: AsyncClient):
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(strict=True, reason="M3: Generic reversal allows reversing event-linked claim journal entry")
 async def test_m3_generic_reversal_of_claim_je_blocked(async_client: AsyncClient):
     h_a = await _login(async_client, "janitha@visioncraft.lk")
     h_b = await _login(async_client, "lalitha@visioncraft.lk")
@@ -343,7 +337,6 @@ async def test_m4_direct_expense_to_inventory_asset_included_in_report(async_cli
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(strict=True, reason="D2: Founder can currently approve their own expense claim")
 async def test_d2_self_approval_of_claim_forbidden(async_client: AsyncClient):
     h_a = await _login(async_client, "janitha@visioncraft.lk")
     accs = await _accounts_by_code(async_client, h_a)
@@ -357,7 +350,6 @@ async def test_d2_self_approval_of_claim_forbidden(async_client: AsyncClient):
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(strict=True, reason="D4: Settlement defaults to CONFIRMED and sender can confirm it")
 async def test_d4_settlement_starts_pending_and_only_recipient_confirms(async_client: AsyncClient):
     h_a = await _login(async_client, "janitha@visioncraft.lk")
     founders = await _founders_by_name(async_client, h_a)

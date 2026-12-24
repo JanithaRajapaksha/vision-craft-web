@@ -2,7 +2,14 @@
 from datetime import date, datetime
 from decimal import Decimal
 from typing import List, Optional
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import BaseModel, Field, ConfigDict, field_validator
+
+
+def _validate_two_decimals(v: Decimal) -> Decimal:
+    cents = v * 100
+    if cents != cents.to_integral_value():
+        raise ValueError("Amount cannot have more than 2 decimal places.")
+    return v.quantize(Decimal("0.01"))
 
 
 class AccountResponse(BaseModel):
@@ -18,12 +25,23 @@ class AccountResponse(BaseModel):
 
 
 class QuickCompanyExpenseRequest(BaseModel):
-    expense_account_id: str = Field(description="Debit Account (OPEX or COGS)")
-    payment_account_id: str = Field(description="Credit Account (1010 Cash or 1011 Bank)")
+    expense_account_id: str = Field(description="Debit Account (OPEX, COGS, or Inventory Asset)")
+    paid_by_founder_id: str = Field(description="Founder who paid this expense (required)")
+    payment_account_id: Optional[str] = Field(
+        default=None, description="Deprecated; direct expenses credit the paying founder's current account."
+    )
     amount: Decimal = Field(gt=0, description="Amount in LKR")
     vendor: str
     description: str
     receipt_reference: Optional[str] = None
+    occurred_on: Optional[date] = None
+    split_method: str = "EQUAL"
+    split_inputs: Optional[dict] = None
+
+    @field_validator("amount")
+    @classmethod
+    def check_amount_precision(cls, v: Decimal) -> Decimal:
+        return _validate_two_decimals(v)
 
 
 class JournalLineResponse(BaseModel):

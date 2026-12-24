@@ -119,7 +119,7 @@ async def test_4_one_founder_reimburses_or_settles_with_another(async_client: As
     janitha_id = next(f["id"] for f in founders if f["display_name"] == "Janitha")
     lalitha_id = next(f["id"] for f in founders if f["display_name"] == "Lalitha")
 
-    # Janitha pays Lalitha LKR 5,000 settlement
+    # Janitha proposes LKR 5,000 settlement to Lalitha (PENDING until recipient confirms - D4)
     s_resp = await async_client.post(
         "/api/v1/founders/settlements",
         headers=headers,
@@ -128,15 +128,23 @@ async def test_4_one_founder_reimburses_or_settles_with_another(async_client: As
             "to_founder_id": lalitha_id,
             "amount_lkr": 5000.00,
             "description": "Settlement for shared tools",
-            "confirmed": True,
         },
     )
     assert s_resp.status_code == 201
     settlement = s_resp.json()
-    assert settlement["status"] == "CONFIRMED"
+    assert settlement["status"] == "PENDING"
     assert Decimal(str(settlement["amount_lkr"])) == Decimal("5000.00")
     assert settlement["from_founder_name"] == "Janitha"
     assert settlement["to_founder_name"] == "Lalitha"
+
+    # Recipient (Lalitha) confirms
+    lalitha_token = await get_founder_token(async_client, "lalitha@visioncraft.lk")
+    conf_resp = await async_client.post(
+        f"/api/v1/founders/settlements/{settlement['id']}/confirm",
+        headers={"Authorization": f"Bearer {lalitha_token}"},
+    )
+    assert conf_resp.status_code == 200
+    assert conf_resp.json()["status"] == "CONFIRMED"
 
 
 @pytest.mark.asyncio
@@ -420,7 +428,7 @@ async def test_12_founder_a_owes_founder_b_settlement_updates_net_balance(async_
     janitha_id = next(f["id"] for f in founders if f["display_name"] == "Janitha")
     melanka_id = next(f["id"] for f in founders if f["display_name"] == "Melanka")
 
-    # Janitha records settlement paying Melanka 3,000
+    # Janitha proposes settlement paying Melanka 3,000 (PENDING until recipient confirms - D4)
     s_resp = await async_client.post(
         "/api/v1/founders/settlements",
         headers=headers,
@@ -429,10 +437,19 @@ async def test_12_founder_a_owes_founder_b_settlement_updates_net_balance(async_
             "to_founder_id": melanka_id,
             "amount_lkr": 3000.00,
             "description": "Debt settlement",
-            "confirmed": True,
         },
     )
     assert s_resp.status_code == 201
+    settlement_id = s_resp.json()["id"]
+
+    # Melanka (recipient) confirms
+    melanka_token = await get_founder_token(async_client, "melanka@visioncraft.lk")
+    conf_resp = await async_client.post(
+        f"/api/v1/founders/settlements/{settlement_id}/confirm",
+        headers={"Authorization": f"Bearer {melanka_token}"},
+    )
+    assert conf_resp.status_code == 200
+    assert conf_resp.json()["status"] == "CONFIRMED"
 
     # Check overview
     settle_resp = await async_client.get("/api/v1/founders/settlements", headers=headers)

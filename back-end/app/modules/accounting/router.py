@@ -3,7 +3,7 @@ import uuid
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Annotated, List, Optional
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select, desc, func
 from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,7 +20,14 @@ from app.modules.accounting.schemas import (
     IncomeExpenseBreakdown,
     IncomeExpensesResponse,
 )
-from app.modules.founders.models import CustomerPaymentReceipt, FounderPersonalExpense
+from app.modules.founders.models import (
+    CustomerPaymentReceipt,
+    DirectExpense,
+    Founder,
+    FounderPersonalExpense,
+    SharedEventKind,
+)
+from app.modules.founders.posting_service import post_shared_event, today_colombo
 from app.modules.accounting.ledger_service import LedgerService
 
 router = APIRouter(prefix="/accounting", tags=["Accounting & General Ledger"])
@@ -87,39 +94,70 @@ async def list_journal_entries(
 async def record_quick_company_expense(
     payload: QuickCompanyExpenseRequest,
     db: Annotated[AsyncSession, Depends(get_db)],
-    current_user: Annotated[User, Depends(require_roles(UserRole.FOUNDER, UserRole.ACCOUNTANT))],
+    current_user: Annotated[User, Depends(require_roles(UserRole.FOUNDER, UserRole.SUPER_ADMIN, UserRole.ACCOUNTANT))],
 ):
     """
-    Record an ongoing business expense directly as it occurs.
-    Automatically creates and posts a balanced double-entry:
-    - DEBIT: Expense Account (OPEX or COGS)
-    - CREDIT: Cash or Bank Account
+    Record an ongoing business expense immediately (D8).
+    Requires paid_by_founder_id and atomically creates:
+      - DirectExpense source row
+      - EXPENSE SharedEvent + balanced entries
+      - Double-entry JE: DR expense/inventory account, CR Current(payer)
     """
-    entry_number = f"JE-EXP-{date.today().strftime('%Y%m%d')}-{uuid.uuid4().hex[:6].upper()}"
+    payer = (
+        await db.execute(select(Founder).where(Founder.id == payload.paid_by_founder_id))
+    ).scalar_one_or_none()
+    if not payer:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="paid_by_founder_id does not match an existing founder.",
+        )
+
+    expense_acc = (
+        await db.execute(select(Account).where(Account.id == payload.expense_account_id))
+    ).scalar_one_or_none()
+    if not expense_acc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="expense_account_id does not match an existing account.",
+        )
+
+    occurred_on = payload.occurred_on or today_colombo()
+    expense_number = f"DIR-{occurred_on.strftime('%Y%m%d')}-{uuid.uuid4().hex[:6].upper()}"
+    entry_number = f"JE-EXP-{occurred_on.strftime('%Y%m%d')}-{uuid.uuid4().hex[:6].upper()}"
     description = f"Expense to {payload.vendor}: {payload.description}"
 
-    lines = [
-        {
-            "account_id": payload.expense_account_id,
-            "debit": payload.amount,
-            "credit": Decimal("0.00"),
-            "memo": f"Paid to {payload.vendor} - {payload.description}",
-        },
-        {
-            "account_id": payload.payment_account_id,
-            "debit": Decimal("0.00"),
-            "credit": payload.amount,
-            "memo": f"Payment for {payload.vendor} (Ref: {payload.receipt_reference or 'N/A'})",
-        },
-    ]
+    direct = DirectExpense(
+        id=str(uuid.uuid4()),
+        expense_number=expense_number,
+        paid_by_founder_id=payer.id,
+        expense_account_id=expense_acc.id,
+        amount=payload.amount,
+        vendor=payload.vendor,
+        description=payload.description,
+        receipt_reference=payload.receipt_reference,
+        occurred_on=occurred_on,
+        split_method=payload.split_method,
+        split_inputs=payload.split_inputs,
+        created_by_id=current_user.id,
+    )
+    db.add(direct)
+    await db.flush()
 
-    entry = await LedgerService.post_journal_entry(
-        db=db,
-        entry_number=entry_number,
+    event = await post_shared_event(
+        db,
+        kind=SharedEventKind.EXPENSE.value,
+        amount=payload.amount,
+        actor_founder_id=payer.id,
+        ledger_account_id=expense_acc.id,
+        source_type="DIRECT_EXPENSE",
+        source_id=direct.id,
         description=description,
-        lines_data=lines,
+        occurred_on=occurred_on,
+        split_method=payload.split_method,
+        split_inputs=payload.split_inputs,
+        created_by=current_user.id,
         source_document=f"DIRECT-EXPENSE:{payload.vendor}",
-        posted_by_id=current_user.id,
+        journal_entry_number=entry_number,
     )
     await db.commit()
 
@@ -127,7 +165,7 @@ async def record_quick_company_expense(
     query = (
         select(JournalEntry)
         .options(selectinload(JournalEntry.lines).selectinload(JournalEntryLine.account))
-        .where(JournalEntry.id == entry.id)
+        .where(JournalEntry.id == event.journal_entry_id)
     )
     res = await db.execute(query)
     saved_entry = res.scalar_one()

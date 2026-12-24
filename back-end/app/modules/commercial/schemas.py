@@ -1,8 +1,17 @@
 """Commercial Module Pydantic Schemas."""
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Optional, List
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import BaseModel, Field, ConfigDict, field_validator
+
+
+def _validate_two_decimals_optional(v: Optional[Decimal]) -> Optional[Decimal]:
+    if v is None:
+        return v
+    cents = v * 100
+    if cents != cents.to_integral_value():
+        raise ValueError("Amount cannot have more than 2 decimal places.")
+    return v.quantize(Decimal("0.01"))
 
 
 class CreateQuoteFromSliceRequest(BaseModel):
@@ -43,11 +52,43 @@ class CreateCustomerInquiryRequest(BaseModel):
 class RecordPaymentRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
-    payment_status: Optional[str] = Field(default=None, description="UNPAID, PARTIALLY_PAID, PAID")
+    amount: Optional[Decimal] = Field(default=None, gt=0, description="Incremental payment amount in LKR")
+    payment_status: Optional[str] = Field(default=None, description="Deprecated; status is derived from receipts")
     paid_amount_lkr: Optional[Decimal] = Field(default=None, alias="amount_paid_lkr")
+    collected_by_founder_id: Optional[str] = Field(default=None, description="Founder ID who collected payment")
     payment_method: str = "Cash"
     payment_collected_by: Optional[str] = Field(default=None, alias="collected_by_partner")
+    received_on: Optional[date] = None
+    idempotency_key: Optional[str] = Field(default=None, max_length=128)
     notes: Optional[str] = None
+
+    @field_validator("amount", "paid_amount_lkr")
+    @classmethod
+    def check_precision(cls, v: Optional[Decimal]) -> Optional[Decimal]:
+        return _validate_two_decimals_optional(v)
+
+
+class VoidPaymentRequest(BaseModel):
+    reason: str = Field(..., min_length=2)
+
+
+class PaymentReceiptResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    receipt_number: str
+    order_id: Optional[str] = None
+    invoice_id: Optional[str] = None
+    collected_by_founder_id: str
+    collected_by_name: Optional[str] = None
+    amount: Decimal
+    payment_method: str
+    payment_date: datetime
+    idempotency_key: Optional[str] = None
+    voided_at: Optional[datetime] = None
+    void_reason: Optional[str] = None
+    notes: Optional[str] = None
+    created_at: datetime
 
 
 class UpdateOrderStatusRequest(BaseModel):
