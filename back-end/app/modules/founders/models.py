@@ -4,12 +4,30 @@ import uuid
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import Optional
-from sqlalchemy import String, Boolean, DateTime, Date, Numeric, Text, JSON, ForeignKey, func
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    CheckConstraint,
+    Date,
+    DateTime,
+    ForeignKey,
+    Index,
+    JSON,
+    Numeric,
+    Sequence,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.core.database import Base
 
 
 class ExpenseClaimStatus(str, enum.Enum):
+    POSTED = "POSTED"
+    VOIDED = "VOIDED"
     SUBMITTED = "SUBMITTED"
     APPROVED = "APPROVED"
     REIMBURSED = "REIMBURSED"
@@ -50,6 +68,7 @@ class Founder(Base):
     payable_account_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("accounts.id", ondelete="RESTRICT"), nullable=False
     )
+    active_from: Mapped[Optional[date]] = mapped_column(Date, nullable=True, default=date.today)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
@@ -84,7 +103,7 @@ class FounderPersonalExpense(Base):
     description: Mapped[str] = mapped_column(Text, nullable=False)
     receipt_file_path: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
     status: Mapped[str] = mapped_column(
-        String(50), default=ExpenseClaimStatus.SUBMITTED.value, nullable=False, index=True
+        String(50), default=ExpenseClaimStatus.POSTED.value, nullable=False, index=True
     )
     approved_by_id: Mapped[Optional[str]] = mapped_column(
         String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
@@ -93,6 +112,13 @@ class FounderPersonalExpense(Base):
     journal_entry_id: Mapped[Optional[str]] = mapped_column(
         String(36), ForeignKey("journal_entries.id", ondelete="SET NULL"), nullable=True
     )
+    split_method: Mapped[Optional[str]] = mapped_column(String(20), nullable=True, default="EQUAL")
+    split_inputs: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+    voided_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    voided_by: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    void_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
     )
@@ -198,6 +224,11 @@ class FounderSettlement(Base):
         String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
     confirmed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    rejected_by_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    rejected_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    reject_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
     )
@@ -271,10 +302,151 @@ class CustomerPaymentReceipt(Base):
     recorded_by_id: Mapped[Optional[str]] = mapped_column(
         String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
+    idempotency_key: Mapped[Optional[str]] = mapped_column(
+        String(128), unique=True, index=True, nullable=True
+    )
+    request_fingerprint: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    voided_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    voided_by: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    void_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
     )
 
+    founder: Mapped["Founder"] = relationship("Founder")
+
+
+class SharedEventKind(str, enum.Enum):
+    EXPENSE = "EXPENSE"
+    INCOME = "INCOME"
+    TRANSFER = "TRANSFER"
+
+
+class SplitMethod(str, enum.Enum):
+    EQUAL = "EQUAL"
+    EXACT = "EXACT"
+    PERCENT = "PERCENT"
+    SHARES = "SHARES"
+
+
+shared_events_seq = Sequence("shared_events_seq", start=1, increment=1)
+
+
+class DirectExpense(Base):
+    __tablename__ = "direct_expenses"
+
+    id: Mapped[str] = mapped_column(
+        String(36), primary_key=True, default=lambda: str(uuid.uuid4())
+    )
+    expense_number: Mapped[str] = mapped_column(String(50), unique=True, index=True, nullable=False)
+    paid_by_founder_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("founders.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    expense_account_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("accounts.id", ondelete="RESTRICT"), nullable=False
+    )
+    amount: Mapped[Decimal] = mapped_column(Numeric(15, 2), nullable=False)
+    vendor: Mapped[str] = mapped_column(String(200), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    receipt_reference: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    occurred_on: Mapped[date] = mapped_column(Date, nullable=False, default=date.today)
+    split_method: Mapped[str] = mapped_column(String(20), nullable=False, default=SplitMethod.EQUAL.value)
+    split_inputs: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+    created_by_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    voided_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    voided_by: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    void_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
+    )
+
+    __table_args__ = (
+        CheckConstraint("amount > 0", name="chk_direct_expenses_amount_positive"),
+    )
+
+    paid_by_founder: Mapped["Founder"] = relationship("Founder")
+
+
+class SharedEvent(Base):
+    __tablename__ = "shared_events"
+
+    id: Mapped[str] = mapped_column(
+        String(36), primary_key=True, default=lambda: str(uuid.uuid4())
+    )
+    seq: Mapped[int] = mapped_column(BigInteger, shared_events_seq, unique=True, nullable=False, index=True)
+    kind: Mapped[str] = mapped_column(String(20), nullable=False, index=True)
+    amount: Mapped[Decimal] = mapped_column(Numeric(15, 2), nullable=False)
+    actor_founder_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("founders.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    counterparty_founder_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("founders.id", ondelete="RESTRICT"), nullable=True, index=True
+    )
+    split_method: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    occurred_on: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    source_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    source_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    reversal_of_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("shared_events.id", ondelete="RESTRICT"), nullable=True, unique=True
+    )
+    journal_entry_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("journal_entries.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    created_by: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
+    )
+
+    __table_args__ = (
+        CheckConstraint("amount > 0", name="chk_shared_events_amount_positive"),
+        CheckConstraint("kind IN ('EXPENSE', 'INCOME', 'TRANSFER')", name="chk_shared_events_kind_valid"),
+        Index(
+            "uq_shared_events_active_source",
+            "source_type",
+            "source_id",
+            unique=True,
+            postgresql_where=text("reversal_of_id IS NULL"),
+            sqlite_where=text("reversal_of_id IS NULL"),
+        ),
+    )
+
+    entries: Mapped[list["SharedEventEntry"]] = relationship(
+        "SharedEventEntry", back_populates="event", cascade="all, delete-orphan"
+    )
+    actor_founder: Mapped["Founder"] = relationship("Founder", foreign_keys=[actor_founder_id])
+    counterparty_founder: Mapped[Optional["Founder"]] = relationship(
+        "Founder", foreign_keys=[counterparty_founder_id]
+    )
+
+
+class SharedEventEntry(Base):
+    __tablename__ = "shared_event_entries"
+
+    id: Mapped[str] = mapped_column(
+        String(36), primary_key=True, default=lambda: str(uuid.uuid4())
+    )
+    event_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("shared_events.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    founder_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("founders.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    share_amount: Mapped[Decimal] = mapped_column(Numeric(15, 2), default=Decimal("0.00"), nullable=False)
+    net_amount: Mapped[Decimal] = mapped_column(Numeric(15, 2), nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("event_id", "founder_id", name="uq_shared_event_entries_event_founder"),
+    )
+
+    event: Mapped["SharedEvent"] = relationship("SharedEvent", back_populates="entries")
     founder: Mapped["Founder"] = relationship("Founder")
 
 

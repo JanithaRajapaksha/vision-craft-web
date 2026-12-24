@@ -1,17 +1,26 @@
 """Commercial Router: Quotations, Orders, and Slicing integration."""
+import hashlib
 import uuid
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Annotated, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select, func, desc
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.core.dependencies import get_current_user, get_optional_user, require_roles
+from app.modules.accounting.models import Account
 from app.modules.auth.models import User, UserRole
 from app.modules.printing_3d.models import SlicingJob, CadModel
-from app.modules.founders.models import Founder, CustomerPaymentReceipt
+from app.modules.founders.models import Founder, CustomerPaymentReceipt, SharedEvent, SharedEventKind
+from app.modules.founders.posting_service import (
+    post_shared_event,
+    revenue_account_code_for_order_type,
+    reverse_shared_event,
+    today_colombo,
+)
 from app.modules.commercial.models import (
     Quotation,
     QuotationItem,
@@ -27,12 +36,15 @@ from app.modules.commercial.schemas import (
     CreateQuoteFromSliceRequest,
     CreateOrderFromSliceRequest,
     CreateCustomerInquiryRequest,
+    DirectPaymentRequest,
     ReviseQuotationPriceRequest,
     ConfirmPriceRequest,
     GenerateInvoiceRequest,
     InvoiceResponse,
+    PaymentReceiptResponse,
     RecordPaymentRequest,
     UpdateOrderStatusRequest,
+    VoidPaymentRequest,
     QuotationResponse,
     OrderResponse,
 )
@@ -899,113 +911,600 @@ async def update_order_status(
     return order
 
 
+def _payment_fingerprint(
+    order_id: str,
+    amount: Decimal,
+    collector_founder_id: str,
+    payment_method: str,
+    received_on_str: str,
+) -> str:
+    raw = f"{order_id}|{amount.quantize(Decimal('0.01'))}|{collector_founder_id}|{payment_method.strip()}|{received_on_str}"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+async def _recompute_order_and_invoice_payment_state(db: AsyncSession, order: Order) -> None:
+    """Derive order and linked invoice payment status strictly from non-voided receipts."""
+    receipts = list(
+        (
+            await db.execute(
+                select(CustomerPaymentReceipt)
+                .options(selectinload(CustomerPaymentReceipt.founder))
+                .where(
+                    CustomerPaymentReceipt.order_id == order.id,
+                    CustomerPaymentReceipt.voided_at.is_(None),
+                )
+                .order_by(desc(CustomerPaymentReceipt.payment_date), desc(CustomerPaymentReceipt.created_at))
+            )
+        )
+        .scalars()
+        .all()
+    )
+    total_paid = sum((r.amount for r in receipts), Decimal("0.00")).quantize(Decimal("0.01"))
+    order.paid_amount_lkr = total_paid
+
+    if total_paid <= Decimal("0.00"):
+        order.payment_status = PaymentStatus.UNPAID.value
+        order.payment_collected_by = None
+        order.payment_method = None
+        order.paid_at = None
+    elif total_paid >= order.total_amount_lkr:
+        latest = receipts[0]
+        order.payment_status = PaymentStatus.PAID.value
+        order.payment_collected_by = latest.founder.display_name if latest.founder else None
+        order.payment_method = latest.payment_method
+        order.paid_at = latest.payment_date
+    else:
+        latest = receipts[0]
+        order.payment_status = PaymentStatus.PARTIALLY_PAID.value
+        order.payment_collected_by = latest.founder.display_name if latest.founder else None
+        order.payment_method = latest.payment_method
+        order.paid_at = latest.payment_date
+
+    linked_invoice = order.invoice or (
+        order.quotation.invoice if order.quotation and order.quotation.invoice else None
+    )
+    if linked_invoice and linked_invoice.status != InvoiceStatus.CANCELLED.value:
+        linked_invoice.status = (
+            InvoiceStatus.PAID.value
+            if total_paid >= order.total_amount_lkr
+            else InvoiceStatus.ISSUED.value
+        )
+
+
+@router.get("/orders/{order_id}/payments", response_model=List[PaymentReceiptResponse])
+async def list_order_payments(
+    order_id: str,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_roles(UserRole.FOUNDER, UserRole.SUPER_ADMIN, UserRole.ACCOUNTANT))],
+):
+    """List all payment receipts (including voided) for an order."""
+    rows = (
+        await db.execute(
+            select(CustomerPaymentReceipt)
+            .options(selectinload(CustomerPaymentReceipt.founder))
+            .where(CustomerPaymentReceipt.order_id == order_id)
+            .order_by(desc(CustomerPaymentReceipt.created_at))
+        )
+    ).scalars().all()
+    return [
+        PaymentReceiptResponse(
+            id=r.id,
+            receipt_number=r.receipt_number,
+            order_id=r.order_id,
+            invoice_id=r.invoice_id,
+            collected_by_founder_id=r.collected_by_founder_id,
+            collected_by_name=r.founder.display_name if r.founder else None,
+            amount=r.amount,
+            payment_method=r.payment_method,
+            payment_date=r.payment_date,
+            idempotency_key=r.idempotency_key,
+            voided_at=r.voided_at,
+            void_reason=r.void_reason,
+            notes=r.notes,
+            created_at=r.created_at,
+        )
+        for r in rows
+    ]
+
+
 @router.patch("/orders/{order_id}/payment", response_model=OrderResponse)
 @router.post("/orders/{order_id}/record-payment", response_model=OrderResponse)
 async def record_order_payment(
     order_id: str,
     payload: RecordPaymentRequest,
     db: Annotated[AsyncSession, Depends(get_db)],
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: Annotated[User, Depends(require_roles(UserRole.FOUNDER, UserRole.SUPER_ADMIN))],
 ):
-    """Update payment status (UNPAID, PARTIALLY_PAID, PAID) and record receipt method with founder ledger tracking."""
-    query = (
-        select(Order)
-        .options(selectinload(Order.items), selectinload(Order.invoice), selectinload(Order.quotation).selectinload(Quotation.invoice))
-        .where(Order.id == order_id)
-    )
-    res = await db.execute(query)
-    order = res.scalar_one_or_none()
-    if not order:
+    """Record a customer payment atomically with receipt + INCOME SharedEvent + JE.
+
+    Order and invoice status are always derived from non-voided receipts.
+    No silent fallback to a default founder; unknown/missing collector returns 422.
+    """
+    if payload.payment_status and payload.payment_status.upper() == PaymentStatus.UNPAID.value:
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Order not found.",
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Resetting an order to UNPAID is disabled. Void individual payment receipts instead.",
         )
 
-    # Prevent accidental duplicate full payment submission
-    if order.payment_status == PaymentStatus.PAID.value and payload.payment_status != PaymentStatus.UNPAID.value:
+    # Strict collector resolution (no silent fallback)
+    founder: Optional[Founder] = None
+    if payload.collected_by_founder_id:
+        founder = (
+            await db.execute(select(Founder).where(Founder.id == payload.collected_by_founder_id))
+        ).scalar_one_or_none()
+        if not founder:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="collected_by_founder_id does not match an existing founder.",
+            )
+    elif payload.payment_collected_by:
+        founder = (
+            await db.execute(select(Founder).where(Founder.display_name == payload.payment_collected_by))
+        ).scalar_one_or_none()
+        if not founder:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"Unknown collector '{payload.payment_collected_by}'. Provide a valid collected_by_founder_id.",
+            )
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="collected_by_founder_id is required.",
+        )
+
+    raw_amount = payload.amount if payload.amount is not None else payload.paid_amount_lkr
+    if raw_amount is None or raw_amount <= Decimal("0.00"):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="A positive payment amount is required.",
+        )
+    payment_amount = raw_amount.quantize(Decimal("0.01"))
+    received_on = payload.received_on or today_colombo()
+    payment_method = (payload.payment_method or "Cash").strip()
+    fingerprint = _payment_fingerprint(order_id, payment_amount, founder.id, payment_method, received_on.isoformat())
+
+    # Pre-check idempotency key before acquiring order lock
+    if payload.idempotency_key:
+        existing_rcpt = (
+            await db.execute(
+                select(CustomerPaymentReceipt).where(
+                    CustomerPaymentReceipt.idempotency_key == payload.idempotency_key
+                )
+            )
+        ).scalar_one_or_none()
+        if existing_rcpt:
+            if existing_rcpt.request_fingerprint != fingerprint:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Idempotency key was already used with a different payment request.",
+                )
+            existing_order = (
+                await db.execute(
+                    select(Order)
+                    .options(selectinload(Order.items), selectinload(Order.invoice))
+                    .where(Order.id == order_id)
+                )
+            ).scalar_one_or_none()
+            if existing_order:
+                return existing_order
+
+    # Lock order row to serialize concurrent payments (API-19)
+    order_stmt = (
+        select(Order)
+        .options(
+            selectinload(Order.items),
+            selectinload(Order.invoice),
+            selectinload(Order.quotation).selectinload(Quotation.invoice),
+        )
+        .where(Order.id == order_id)
+    )
+    if db.bind and db.bind.dialect.name == "postgresql":
+        order_stmt = order_stmt.with_for_update()
+    order = (await db.execute(order_stmt)).scalar_one_or_none()
+    if not order:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Order not found.")
+
+    # Derive live paid total from non-voided receipts under lock
+    already_paid = (
+        await db.execute(
+            select(func.coalesce(func.sum(CustomerPaymentReceipt.amount), Decimal("0.00"))).where(
+                CustomerPaymentReceipt.order_id == order.id,
+                CustomerPaymentReceipt.voided_at.is_(None),
+            )
+        )
+    ).scalar_one()
+    already_paid = Decimal(str(already_paid)).quantize(Decimal("0.01"))
+    remaining = (order.total_amount_lkr - already_paid).quantize(Decimal("0.01"))
+
+    if remaining <= Decimal("0.00"):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Order is already fully paid. Duplicate payment recording prevented.",
         )
 
+    if payment_amount > remaining:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Payment amount ({payment_amount}) exceeds remaining balance ({remaining}).",
+        )
+
+    rev_code = revenue_account_code_for_order_type(order.order_type)
+    rev_acc = (await db.execute(select(Account).where(Account.code == rev_code))).scalar_one_or_none()
+    if not rev_acc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Revenue account '{rev_code}' is missing from Chart of Accounts.",
+        )
+
     now = datetime.now(timezone.utc)
-    collector_name = payload.payment_collected_by or current_user.full_name
-    order.payment_collected_by = collector_name
-    order.payment_method = payload.payment_method
+    rcpt_num = f"RCPT-{received_on.year}-{uuid.uuid4().hex[:8].upper()}"
+    invoice_id = order.invoice_id or (
+        order.quotation.invoice.id if order.quotation and order.quotation.invoice else None
+    )
 
-    # Determine status if not explicitly specified
-    status_to_apply = payload.payment_status
-    if not status_to_apply:
-        if payload.paid_amount_lkr is not None:
-            if (order.paid_amount_lkr + payload.paid_amount_lkr) >= order.total_amount_lkr:
-                status_to_apply = PaymentStatus.PAID.value
-            else:
-                status_to_apply = PaymentStatus.PARTIALLY_PAID.value
-        else:
-            status_to_apply = PaymentStatus.PAID.value
+    receipt = CustomerPaymentReceipt(
+        id=str(uuid.uuid4()),
+        receipt_number=rcpt_num,
+        order_id=order.id,
+        invoice_id=invoice_id,
+        collected_by_founder_id=founder.id,
+        amount=payment_amount,
+        payment_method=payment_method,
+        payment_date=now,
+        idempotency_key=payload.idempotency_key,
+        request_fingerprint=fingerprint,
+        notes=payload.notes or f"Payment collected by {founder.display_name} for order {order.order_number}",
+        recorded_by_id=current_user.id,
+        created_at=now,
+    )
+    db.add(receipt)
 
-    if status_to_apply == "PAID":
-        unpaid = order.total_amount_lkr - order.paid_amount_lkr
-        payment_amount = payload.paid_amount_lkr or (unpaid if unpaid > 0 else order.total_amount_lkr)
-        order.paid_amount_lkr = order.total_amount_lkr
-        order.payment_status = PaymentStatus.PAID.value
-        order.paid_at = now
-    elif status_to_apply == "PARTIALLY_PAID":
-        payment_amount = payload.paid_amount_lkr or Decimal("0.00")
-        order.paid_amount_lkr += payment_amount
-        if order.paid_amount_lkr >= order.total_amount_lkr:
-            order.payment_status = PaymentStatus.PAID.value
-        else:
-            order.payment_status = PaymentStatus.PARTIALLY_PAID.value
-        order.paid_at = now
-    else:  # UNPAID
-        payment_amount = Decimal("0.00")
-        order.paid_amount_lkr = Decimal("0.00")
-        order.payment_status = PaymentStatus.UNPAID.value
-        order.payment_collected_by = None
-        order.paid_at = None
+    try:
+        await db.flush()
+        await post_shared_event(
+            db,
+            kind=SharedEventKind.INCOME.value,
+            amount=payment_amount,
+            actor_founder_id=founder.id,
+            ledger_account_id=rev_acc.id,
+            source_type="PAYMENT_RECEIPT",
+            source_id=receipt.id,
+            description=f"Payment {rcpt_num} for order {order.order_number} ({order.order_type})",
+            occurred_on=received_on,
+            created_by=current_user.id,
+            source_document=rcpt_num,
+        )
+        await _recompute_order_and_invoice_payment_state(db, order)
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        if payload.idempotency_key:
+            dup = (
+                await db.execute(
+                    select(CustomerPaymentReceipt).where(
+                        CustomerPaymentReceipt.idempotency_key == payload.idempotency_key
+                    )
+                )
+            ).scalar_one_or_none()
+            if dup and dup.request_fingerprint == fingerprint:
+                reloaded = (
+                    await db.execute(
+                        select(Order)
+                        .options(selectinload(Order.items), selectinload(Order.invoice))
+                        .where(Order.id == order_id)
+                    )
+                ).scalar_one()
+                return reloaded
+            if dup:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Idempotency key was already used with a different payment request.",
+                )
+        raise
 
-    # Record CustomerPaymentReceipt for founder accounting
-    if payment_amount > Decimal("0.00"):
-        f_query = select(Founder).where(Founder.display_name == collector_name)
-        f_res = await db.execute(f_query)
-        founder = f_res.scalar_one_or_none()
-        if not founder:
-            f_res2 = await db.execute(select(Founder).limit(1))
-            founder = f_res2.scalar_one_or_none()
+    await db.refresh(order)
+    return order
 
-        if founder:
-            year = now.year
-            rcpt_prefix = f"RCPT-{year}-"
-            rcpt_count_query = select(func.count(CustomerPaymentReceipt.id)).where(CustomerPaymentReceipt.receipt_number.like(f"{rcpt_prefix}%"))
-            rcpt_count_res = await db.execute(rcpt_count_query)
-            rcpt_count = rcpt_count_res.scalar() or 0
-            rcpt_num = f"{rcpt_prefix}{rcpt_count + 1:04d}"
 
-            invoice_id = order.invoice_id or (order.quotation.invoice.id if order.quotation and order.quotation.invoice else None)
-            receipt = CustomerPaymentReceipt(
-                id=str(uuid.uuid4()),
-                receipt_number=rcpt_num,
-                order_id=order.id,
-                invoice_id=invoice_id,
-                collected_by_founder_id=founder.id,
-                amount=payment_amount,
-                payment_method=payload.payment_method or "Bank Transfer",
-                payment_date=now,
-                notes=f"Payment collected by {collector_name} for order {order.order_number}",
-                recorded_by_id=current_user.id,
-                created_at=now,
+@router.post("/payments/{receipt_id}/void", response_model=OrderResponse)
+async def void_payment_receipt(
+    receipt_id: str,
+    payload: VoidPaymentRequest,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_roles(UserRole.FOUNDER, UserRole.SUPER_ADMIN))],
+):
+    """Void a customer payment receipt, post a reversal INCOME event + JE, and recompute order/invoice."""
+    rcpt_stmt = select(CustomerPaymentReceipt).where(CustomerPaymentReceipt.id == receipt_id)
+    if db.bind and db.bind.dialect.name == "postgresql":
+        rcpt_stmt = rcpt_stmt.with_for_update()
+    receipt = (await db.execute(rcpt_stmt)).scalar_one_or_none()
+    if not receipt:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Payment receipt not found.")
+
+    if receipt.voided_at is not None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Payment receipt is already voided.")
+
+    order_stmt = (
+        select(Order)
+        .options(
+            selectinload(Order.items),
+            selectinload(Order.invoice),
+            selectinload(Order.quotation).selectinload(Quotation.invoice),
+        )
+        .where(Order.id == receipt.order_id)
+    )
+    if db.bind and db.bind.dialect.name == "postgresql":
+        order_stmt = order_stmt.with_for_update()
+    order = (await db.execute(order_stmt)).scalar_one_or_none()
+    if not order:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Linked order not found.")
+
+    event = (
+        await db.execute(
+            select(SharedEvent).where(
+                SharedEvent.source_type == "PAYMENT_RECEIPT",
+                SharedEvent.source_id == receipt.id,
+                SharedEvent.reversal_of_id.is_(None),
             )
-            db.add(receipt)
+        )
+    ).scalar_one_or_none()
+    if not event:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="No posted shared event found for this payment receipt.",
+        )
 
-    # Sync linked invoice status
-    linked_invoice = order.invoice or (order.quotation.invoice if order.quotation and order.quotation.invoice else None)
-    if linked_invoice and order.paid_amount_lkr >= order.total_amount_lkr:
-        linked_invoice.status = InvoiceStatus.PAID.value
+    await reverse_shared_event(
+        db,
+        original_event_id=event.id,
+        reason=payload.reason,
+        reversed_by=current_user.id,
+    )
 
+    receipt.voided_at = datetime.now(timezone.utc)
+    receipt.voided_by = current_user.id
+    receipt.void_reason = payload.reason.strip()
+    await db.flush()
+
+    await _recompute_order_and_invoice_payment_state(db, order)
     await db.commit()
     await db.refresh(order)
     return order
+
+
+async def _user_names_for_receipts(db: AsyncSession, receipts: List[CustomerPaymentReceipt]) -> dict[str, str]:
+    ids = {uid for r in receipts for uid in (r.recorded_by_id, r.voided_by) if uid}
+    if not ids:
+        return {}
+    rows = (await db.execute(select(User.id, User.full_name).where(User.id.in_(ids)))).all()
+    return {uid: name for uid, name in rows}
+
+
+def _to_receipt_response(r: CustomerPaymentReceipt, user_names: dict[str, str]) -> PaymentReceiptResponse:
+    return PaymentReceiptResponse(
+        id=r.id,
+        receipt_number=r.receipt_number,
+        order_id=r.order_id,
+        invoice_id=r.invoice_id,
+        collected_by_founder_id=r.collected_by_founder_id,
+        collected_by_name=r.founder.display_name if r.founder else None,
+        recorded_by_id=r.recorded_by_id,
+        recorded_by_name=user_names.get(r.recorded_by_id) if r.recorded_by_id else None,
+        amount=r.amount,
+        payment_method=r.payment_method,
+        payment_date=r.payment_date,
+        idempotency_key=r.idempotency_key,
+        voided_at=r.voided_at,
+        voided_by_id=r.voided_by,
+        voided_by_name=user_names.get(r.voided_by) if r.voided_by else None,
+        void_reason=r.void_reason,
+        notes=r.notes,
+        created_at=r.created_at,
+    )
+
+
+@router.get("/payments", response_model=List[PaymentReceiptResponse])
+async def list_all_payments(
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_roles(UserRole.FOUNDER, UserRole.SUPER_ADMIN, UserRole.ACCOUNTANT))],
+):
+    """List all customer payment receipts (order-linked and direct)."""
+    rows = list(
+        (
+            await db.execute(
+                select(CustomerPaymentReceipt)
+                .options(selectinload(CustomerPaymentReceipt.founder))
+                .order_by(desc(CustomerPaymentReceipt.created_at))
+            )
+        )
+        .scalars()
+        .all()
+    )
+    user_names = await _user_names_for_receipts(db, rows)
+    return [_to_receipt_response(r, user_names) for r in rows]
+
+
+@router.post("/payments/direct", response_model=PaymentReceiptResponse, status_code=status.HTTP_201_CREATED)
+async def record_direct_payment(
+    payload: DirectPaymentRequest,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_roles(UserRole.FOUNDER, UserRole.SUPER_ADMIN))],
+):
+    """Record a customer payment without an order.
+
+    Atomically creates a CustomerPaymentReceipt (order_id=None) and posts an INCOME
+    SharedEvent + JE to the revenue account matching service_type. Prevents duplicates
+    via idempotency_key + request_fingerprint.
+    """
+    founder = (
+        await db.execute(select(Founder).where(Founder.id == payload.collected_by_founder_id))
+    ).scalar_one_or_none()
+    if not founder:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="collected_by_founder_id does not match an existing founder.",
+        )
+
+    payment_amount = payload.amount.quantize(Decimal("0.01"))
+    received_on = payload.received_on or today_colombo()
+    payment_method = (payload.payment_method or "Cash").strip()
+    service_type = (payload.service_type or "MIXED").strip().upper()
+    customer_name = payload.customer_name.strip()
+    desc_text = payload.description.strip()
+
+    fp_raw = (
+        f"DIRECT|{customer_name}|{desc_text}|{service_type}|{payment_amount}|"
+        f"{founder.id}|{payment_method}|{received_on.isoformat()}"
+    )
+    fingerprint = hashlib.sha256(fp_raw.encode("utf-8")).hexdigest()
+
+    if payload.idempotency_key:
+        existing = (
+            await db.execute(
+                select(CustomerPaymentReceipt)
+                .options(selectinload(CustomerPaymentReceipt.founder))
+                .where(CustomerPaymentReceipt.idempotency_key == payload.idempotency_key)
+            )
+        ).scalar_one_or_none()
+        if existing:
+            if existing.request_fingerprint != fingerprint:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Idempotency key was already used with a different payment request.",
+                )
+            names = await _user_names_for_receipts(db, [existing])
+            return _to_receipt_response(existing, names)
+
+    rev_code = revenue_account_code_for_order_type(service_type)
+    rev_acc = (await db.execute(select(Account).where(Account.code == rev_code))).scalar_one_or_none()
+    if not rev_acc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Revenue account '{rev_code}' is missing from Chart of Accounts.",
+        )
+
+    now = datetime.now(timezone.utc)
+    rcpt_num = f"RCPT-{received_on.year}-{uuid.uuid4().hex[:8].upper()}"
+    receipt = CustomerPaymentReceipt(
+        id=str(uuid.uuid4()),
+        receipt_number=rcpt_num,
+        order_id=None,
+        invoice_id=None,
+        collected_by_founder_id=founder.id,
+        amount=payment_amount,
+        payment_method=payment_method,
+        payment_date=now,
+        idempotency_key=payload.idempotency_key,
+        request_fingerprint=fingerprint,
+        notes=f"{customer_name} — {desc_text} ({service_type})",
+        recorded_by_id=current_user.id,
+        created_at=now,
+    )
+    db.add(receipt)
+
+    try:
+        await db.flush()
+        await post_shared_event(
+            db,
+            kind=SharedEventKind.INCOME.value,
+            amount=payment_amount,
+            actor_founder_id=founder.id,
+            ledger_account_id=rev_acc.id,
+            source_type="PAYMENT_RECEIPT",
+            source_id=receipt.id,
+            description=f"Direct payment {rcpt_num} from {customer_name}: {desc_text} ({service_type})",
+            occurred_on=received_on,
+            created_by=current_user.id,
+            source_document=rcpt_num,
+        )
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        if payload.idempotency_key:
+            dup = (
+                await db.execute(
+                    select(CustomerPaymentReceipt)
+                    .options(selectinload(CustomerPaymentReceipt.founder))
+                    .where(CustomerPaymentReceipt.idempotency_key == payload.idempotency_key)
+                )
+            ).scalar_one_or_none()
+            if dup and dup.request_fingerprint == fingerprint:
+                names = await _user_names_for_receipts(db, [dup])
+                return _to_receipt_response(dup, names)
+            if dup:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Idempotency key was already used with a different payment request.",
+                )
+        raise
+
+    loaded = (
+        await db.execute(
+            select(CustomerPaymentReceipt)
+            .options(selectinload(CustomerPaymentReceipt.founder))
+            .where(CustomerPaymentReceipt.id == receipt.id)
+        )
+    ).scalar_one()
+    names = await _user_names_for_receipts(db, [loaded])
+    return _to_receipt_response(loaded, names)
+
+
+@router.post("/payments/direct/{receipt_id}/void", response_model=PaymentReceiptResponse)
+async def void_direct_payment_receipt(
+    receipt_id: str,
+    payload: VoidPaymentRequest,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_roles(UserRole.FOUNDER, UserRole.SUPER_ADMIN))],
+):
+    """Void a standalone (orderless) customer payment receipt by posting a reversal INCOME event."""
+    rcpt_stmt = (
+        select(CustomerPaymentReceipt)
+        .options(selectinload(CustomerPaymentReceipt.founder))
+        .where(CustomerPaymentReceipt.id == receipt_id)
+    )
+    if db.bind and db.bind.dialect.name == "postgresql":
+        rcpt_stmt = rcpt_stmt.with_for_update()
+    receipt = (await db.execute(rcpt_stmt)).scalar_one_or_none()
+    if not receipt:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Payment receipt not found.")
+    if receipt.order_id is not None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Receipt is linked to an order. Use /payments/{receipt_id}/void instead.",
+        )
+    if receipt.voided_at is not None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Payment receipt is already voided.")
+
+    event = (
+        await db.execute(
+            select(SharedEvent).where(
+                SharedEvent.source_type == "PAYMENT_RECEIPT",
+                SharedEvent.source_id == receipt.id,
+                SharedEvent.reversal_of_id.is_(None),
+            )
+        )
+    ).scalar_one_or_none()
+    if not event:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="No posted shared event found for this payment receipt.",
+        )
+
+    await reverse_shared_event(
+        db,
+        original_event_id=event.id,
+        reason=payload.reason,
+        reversed_by=current_user.id,
+    )
+
+    receipt.voided_at = datetime.now(timezone.utc)
+    receipt.voided_by = current_user.id
+    receipt.void_reason = payload.reason
+    await db.commit()
+    await db.refresh(receipt)
+
+    names = await _user_names_for_receipts(db, [receipt])
+    return _to_receipt_response(receipt, names)
 
 
 

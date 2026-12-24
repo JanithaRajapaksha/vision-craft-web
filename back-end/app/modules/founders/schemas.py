@@ -2,7 +2,26 @@
 from datetime import date, datetime
 from decimal import Decimal
 from typing import List, Optional
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import BaseModel, Field, ConfigDict, field_validator
+
+
+def _validate_two_decimals(v: Decimal) -> Decimal:
+    cents = v * 100
+    if cents != cents.to_integral_value():
+        raise ValueError("Amount cannot have more than 2 decimal places.")
+    return v.quantize(Decimal("0.01"))
+
+
+class VoidReasonRequest(BaseModel):
+    reason: str = Field(..., min_length=2)
+
+    @field_validator("reason")
+    @classmethod
+    def check_reason_not_blank(cls, v: str) -> str:
+        stripped = v.strip()
+        if len(stripped) < 2:
+            raise ValueError("Reason must be at least 2 non-whitespace characters.")
+        return stripped
 
 
 class FounderSummary(BaseModel):
@@ -24,6 +43,13 @@ class PersonalExpenseClaimCreate(BaseModel):
     amount: Decimal = Field(gt=0, description="Amount in LKR paid from personal funds")
     description: str
     purchase_date: Optional[date] = None
+    split_method: str = "EQUAL"
+    split_inputs: Optional[dict] = None
+
+    @field_validator("amount")
+    @classmethod
+    def check_amount_precision(cls, v: Decimal) -> Decimal:
+        return _validate_two_decimals(v)
 
 
 class PersonalExpenseClaimResponse(BaseModel):
@@ -39,6 +65,15 @@ class PersonalExpenseClaimResponse(BaseModel):
     receipt_file_path: Optional[str] = None
     status: str
     purchase_date: date
+    split_method: Optional[str] = "EQUAL"
+    split_inputs: Optional[dict] = None
+    approved_by_id: Optional[str] = None
+    added_by_id: Optional[str] = None
+    added_by_name: Optional[str] = None
+    voided_at: Optional[datetime] = None
+    voided_by_id: Optional[str] = None
+    voided_by_name: Optional[str] = None
+    void_reason: Optional[str] = None
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
@@ -80,6 +115,14 @@ class FounderSettlementPosition(BaseModel):
     status_label: str
     amount_to_receive_lkr: Decimal
     amount_to_pay_lkr: Decimal
+    # Shared-events overview fields (Phase 4)
+    expenses_paid_lkr: Decimal = Decimal("0.00")
+    expense_share_lkr: Decimal = Decimal("0.00")
+    income_collected_lkr: Decimal = Decimal("0.00")
+    income_share_lkr: Decimal = Decimal("0.00")
+    transfers_sent_lkr: Decimal = Decimal("0.00")
+    transfers_received_lkr: Decimal = Decimal("0.00")
+    pending_claims_total_lkr: Decimal = Decimal("0.00")
 
 
 class FounderSettlementRecord(BaseModel):
@@ -98,6 +141,9 @@ class FounderSettlementRecord(BaseModel):
     recorded_by_name: Optional[str] = None
     confirmed_by_name: Optional[str] = None
     confirmed_at: Optional[datetime] = None
+    rejected_by_name: Optional[str] = None
+    rejected_at: Optional[datetime] = None
+    reject_reason: Optional[str] = None
     created_at: datetime
 
 
@@ -107,7 +153,12 @@ class CreateSettlementRequest(BaseModel):
     amount_lkr: Decimal = Field(..., gt=0)
     settlement_date: Optional[date] = None
     description: str = Field(..., min_length=2)
-    confirmed: bool = True
+    confirmed: bool = False  # Ignored: settlements always start PENDING (D4)
+
+    @field_validator("amount_lkr")
+    @classmethod
+    def check_amount_precision(cls, v: Decimal) -> Decimal:
+        return _validate_two_decimals(v)
 
 
 class CreateContributionRequest(BaseModel):
@@ -133,9 +184,52 @@ class FounderFinancialOverview(BaseModel):
     total_group_expenditure_lkr: Optional[Decimal] = None
     per_founder_fair_share_lkr: Optional[Decimal] = None
     transfers: Optional[List[SettlementTransfer]] = None
+    use_shared_events: bool = False
 
 
 SplitwiseSettlementOverview = FounderFinancialOverview
+
+
+class PairBalanceItem(BaseModel):
+    founder_id: str
+    display_name: str
+    amount_lkr: Decimal  # > 0: they owe you, < 0: you owe them
+    abs_amount_lkr: Decimal
+    direction: str  # "OWED_TO_YOU" | "YOU_OWE"
+    label: str
+
+
+class PersonalActivityItem(BaseModel):
+    event_id: str
+    seq: int
+    kind: str  # "EXPENSE" | "INCOME" | "TRANSFER"
+    occurred_on: date
+    is_reversal: bool
+    title: str
+    description: str
+    total_amount_lkr: Decimal
+    actor_founder_id: str
+    actor_founder_name: str
+    counterparty_founder_id: Optional[str] = None
+    counterparty_founder_name: Optional[str] = None
+    involvement: str  # "lent" | "borrowed" | "paid" | "received" | "not_involved"
+    label: str  # "you lent" | "you borrowed" | "you paid" | "you received" | "not involved"
+    my_amount_lkr: Decimal
+    my_net_lkr: Decimal
+    source_type: str
+    source_id: str
+
+
+class FounderPersonalSummary(BaseModel):
+    founder_id: str
+    user_id: str
+    display_name: str
+    net_balance_lkr: Decimal
+    headline: str
+    status: str  # "TO_RECEIVE" | "TO_PAY" | "SETTLED"
+    pair_balances: List[PairBalanceItem] = []
+    pair_sum_lkr: Decimal = Decimal("0.00")
+    activity: List[PersonalActivityItem] = []
 
 
 class RecordSettlementPaymentRequest(BaseModel):

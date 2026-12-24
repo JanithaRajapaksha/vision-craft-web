@@ -49,6 +49,9 @@ class Settings(BaseSettings):
     # Default Currency
     DEFAULT_CURRENCY: str = "LKR"
 
+    # Feature flag: switch founder overview & income/expense report to shared_events
+    USE_SHARED_EVENTS_LEDGER: bool = False
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

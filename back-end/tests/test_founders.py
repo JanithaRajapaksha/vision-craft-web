@@ -54,7 +54,7 @@ async def test_founder_personal_expense_and_reimbursement_lifecycle(async_client
     filament_acc_id = acc_map["5010"]
     bank_acc_id = acc_map["1011"]
 
-    # 2. Thakshila submits out-of-pocket claim for 3 rolls of PLA: LKR 12,000
+    # 2. Thakshila submits out-of-pocket expense for 3 rolls of PLA: LKR 12,000 -> posts immediately (no approval)
     claim_resp = await async_client.post(
         "/api/v1/founders/expenses",
         headers=headers,
@@ -68,38 +68,35 @@ async def test_founder_personal_expense_and_reimbursement_lifecycle(async_client
     assert claim_resp.status_code == 201
     claim = claim_resp.json()
     assert claim["founder_name"] == "Thakshila"
-    assert claim["status"] == "SUBMITTED"
+    assert claim["status"] == "POSTED"
+    assert claim["added_by_name"]
+    assert claim["voided_by_name"] is None
     claim_id = claim["id"]
 
-    # 3. Approve claim -> Posts journal entry (DR Filaments 5010, CR Due to Thakshila 2053)
-    approve_resp = await async_client.post(
-        f"/api/v1/founders/expenses/{claim_id}/approve",
-        headers=headers,
+    # 3. Approve and Reject endpoints are removed
+    approver_login = await async_client.post(
+        "/api/v1/auth/login",
+        json={"email": "janitha@visioncraft.lk", "password": "Password123!"},
     )
-    assert approve_resp.status_code == 200
-    assert approve_resp.json()["status"] == "APPROVED"
+    approver_headers = {"Authorization": f"Bearer {approver_login.json()['access_token']}"}
+    assert (await async_client.post(f"/api/v1/founders/expenses/{claim_id}/approve", headers=approver_headers)).status_code == 404
+    assert (await async_client.post(f"/api/v1/founders/expenses/{claim_id}/reject", headers=approver_headers)).status_code == 404
 
-    # Verify Thakshila's due reimbursement balance is now LKR 12,000.00
+    # Verify Thakshila's due balance is immediately LKR 12,000.00
     founders_resp = await async_client.get("/api/v1/founders", headers=headers)
     thakshila = next(f for f in founders_resp.json() if f["display_name"] == "Thakshila")
     assert Decimal(str(thakshila["amount_due_reimbursement"])) == Decimal("12000.00")
 
-    # 4. Company reimburses Thakshila via Bank transfer
+    # 4. Retired /reimburse endpoint returns 410 Gone (C1)
     reimb_resp = await async_client.post(
         f"/api/v1/founders/expenses/{claim_id}/reimburse",
-        headers=headers,
+        headers=approver_headers,
         json={
             "payment_account_id": bank_acc_id,
             "reference_number": "TXN-BANK-998822",
         },
     )
-    assert reimb_resp.status_code == 200
-    assert reimb_resp.json()["status"] == "REIMBURSED"
-
-    # Verify Thakshila's due reimbursement balance has cleanly returned to 0.00 LKR!
-    founders_resp2 = await async_client.get("/api/v1/founders", headers=headers)
-    thakshila2 = next(f for f in founders_resp2.json() if f["display_name"] == "Thakshila")
-    assert Decimal(str(thakshila2["amount_due_reimbursement"])) == Decimal("0.00")
+    assert reimb_resp.status_code == 410
 
 
 @pytest.mark.asyncio

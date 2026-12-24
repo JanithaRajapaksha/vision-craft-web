@@ -29,6 +29,8 @@ ENV/
 *.db
 *.sqlite
 *.sqlite3
+back-end/backups/
+*.dump
 
 # Node & Next.js
 node_modules/

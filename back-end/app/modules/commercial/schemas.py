@@ -1,8 +1,17 @@
 """Commercial Module Pydantic Schemas."""
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Optional, List
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import BaseModel, Field, ConfigDict, field_validator
+
+
+def _validate_two_decimals_optional(v: Optional[Decimal]) -> Optional[Decimal]:
+    if v is None:
+        return v
+    cents = v * 100
+    if cents != cents.to_integral_value():
+        raise ValueError("Amount cannot have more than 2 decimal places.")
+    return v.quantize(Decimal("0.01"))
 
 
 class CreateQuoteFromSliceRequest(BaseModel):
@@ -43,11 +52,81 @@ class CreateCustomerInquiryRequest(BaseModel):
 class RecordPaymentRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
-    payment_status: Optional[str] = Field(default=None, description="UNPAID, PARTIALLY_PAID, PAID")
+    amount: Optional[Decimal] = Field(default=None, gt=0, description="Incremental payment amount in LKR")
+    payment_status: Optional[str] = Field(default=None, description="Deprecated; status is derived from receipts")
     paid_amount_lkr: Optional[Decimal] = Field(default=None, alias="amount_paid_lkr")
+    collected_by_founder_id: Optional[str] = Field(default=None, description="Founder ID who collected payment")
     payment_method: str = "Cash"
     payment_collected_by: Optional[str] = Field(default=None, alias="collected_by_partner")
+    received_on: Optional[date] = None
+    idempotency_key: Optional[str] = Field(default=None, max_length=128)
     notes: Optional[str] = None
+
+    @field_validator("amount", "paid_amount_lkr")
+    @classmethod
+    def check_precision(cls, v: Optional[Decimal]) -> Optional[Decimal]:
+        return _validate_two_decimals_optional(v)
+
+
+class DirectPaymentRequest(BaseModel):
+    customer_name: str = Field(..., min_length=1, max_length=200)
+    description: str = Field(..., min_length=2, max_length=500)
+    service_type: str = Field(default="3D_PRINTING")
+    amount: Decimal = Field(..., gt=0)
+    collected_by_founder_id: str
+    payment_method: str = "Cash"
+    received_on: Optional[date] = None
+    idempotency_key: Optional[str] = Field(default=None, max_length=128)
+
+    @field_validator("amount")
+    @classmethod
+    def check_direct_precision(cls, v: Decimal) -> Decimal:
+        checked = _validate_two_decimals_optional(v)
+        assert checked is not None
+        return checked
+
+    @field_validator("customer_name", "description")
+    @classmethod
+    def check_non_blank(cls, v: str) -> str:
+        stripped = v.strip()
+        if not stripped:
+            raise ValueError("Field cannot be blank.")
+        return stripped
+
+
+class VoidPaymentRequest(BaseModel):
+    reason: str = Field(..., min_length=2)
+
+    @field_validator("reason")
+    @classmethod
+    def check_reason_not_blank(cls, v: str) -> str:
+        stripped = v.strip()
+        if len(stripped) < 2:
+            raise ValueError("Reason must be at least 2 non-whitespace characters.")
+        return stripped
+
+
+class PaymentReceiptResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    receipt_number: str
+    order_id: Optional[str] = None
+    invoice_id: Optional[str] = None
+    collected_by_founder_id: str
+    collected_by_name: Optional[str] = None
+    recorded_by_id: Optional[str] = None
+    recorded_by_name: Optional[str] = None
+    amount: Decimal
+    payment_method: str
+    payment_date: datetime
+    idempotency_key: Optional[str] = None
+    voided_at: Optional[datetime] = None
+    voided_by_id: Optional[str] = None
+    voided_by_name: Optional[str] = None
+    void_reason: Optional[str] = None
+    notes: Optional[str] = None
+    created_at: datetime
 
 
 class UpdateOrderStatusRequest(BaseModel):
