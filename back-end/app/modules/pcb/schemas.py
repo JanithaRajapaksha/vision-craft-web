@@ -18,7 +18,8 @@ class CopperPad(BaseModel):
     size_y: float
 
 
-class PCBAnalysisResponse(BaseModel):
+class PCBAnalysisPublicResponse(BaseModel):
+    """Public/customer PCB analysis response: strictly NO price, rate, cost, or formula fields."""
     board_name: str
     width_mm: float
     length_mm: float
@@ -28,9 +29,6 @@ class PCBAnalysisResponse(BaseModel):
     hole_count: int
     top_pad_count: int
     bottom_pad_count: int
-    rate_per_cm2_lkr: Decimal
-    calculated_price_lkr: Decimal
-    formula_applied: str
     identified_layers: Dict[str, str]
     drills: List[DrillHole] = Field(default_factory=list)
     top_pads: List[CopperPad] = Field(default_factory=list)
@@ -41,6 +39,14 @@ class PCBAnalysisResponse(BaseModel):
     drill_layer_image_base64: Optional[str] = None
     drill_drawing_layer_image_base64: Optional[str] = None
     slot_count: Optional[int] = 0
+
+
+class PCBAnalysisResponse(PCBAnalysisPublicResponse):
+    """Founder/staff PCB analysis response including internal milling rate and suggested price."""
+    rate_per_cm2_lkr: Decimal
+    calculated_price_lkr: Decimal
+    suggested_price_lkr: Decimal
+    formula_applied: str
 
 
 class PCBQuotationRequest(BaseModel):

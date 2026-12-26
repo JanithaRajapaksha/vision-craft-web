@@ -940,8 +940,8 @@ async def record_founder_settlement(
     current_user: Annotated[User, Depends(require_roles(UserRole.FOUNDER, UserRole.SUPER_ADMIN))],
 ):
     """
-    Create a PENDING inter-founder settlement proposal (D4).
-    No TRANSFER event is posted until the recipient confirms.
+    Record an inter-founder settlement and post the TRANSFER SharedEvent + JE immediately
+    in one atomic transaction (no receiver confirmation step). Can be voided later with a reason.
     """
     from_founder_id = payload.from_founder_id
     if not from_founder_id:
@@ -968,62 +968,23 @@ async def record_founder_settlement(
     if not to_founder:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Invalid to_founder_id.")
 
-    settlement_number = f"FSET-{today_colombo().strftime('%Y%m')}-{uuid.uuid4().hex[:6].upper()}"
+    now = datetime.now(timezone.utc)
+    settlement_date = payload.settlement_date or today_colombo()
+    settlement_number = f"FSET-{settlement_date.strftime('%Y%m')}-{uuid.uuid4().hex[:6].upper()}"
     settlement = FounderSettlement(
         settlement_number=settlement_number,
         from_founder_id=from_founder.id,
         to_founder_id=to_founder.id,
         amount=payload.amount_lkr,
-        settlement_date=payload.settlement_date or today_colombo(),
+        settlement_date=settlement_date,
         description=payload.description,
-        status=FounderSettlementStatus.PENDING.value,
+        status=FounderSettlementStatus.CONFIRMED.value,
         recorded_by_id=current_user.id,
+        confirmed_by_id=current_user.id,
+        confirmed_at=now,
     )
     db.add(settlement)
-    await db.commit()
-    await db.refresh(settlement)
-
-    loaded = (
-        await db.execute(
-            select(FounderSettlement)
-            .options(selectinload(FounderSettlement.from_founder), selectinload(FounderSettlement.to_founder))
-            .where(FounderSettlement.id == settlement.id)
-        )
-    ).scalar_one()
-    names = await _user_names_map(db, {loaded.recorded_by_id, loaded.confirmed_by_id, loaded.rejected_by_id})
-    return _to_settlement_record(loaded, names)
-
-
-@router.post("/settlements/{settlement_id}/confirm", response_model=FounderSettlementRecord)
-async def confirm_founder_settlement(
-    settlement_id: str,
-    db: Annotated[AsyncSession, Depends(get_db)],
-    current_user: Annotated[User, Depends(require_roles(UserRole.FOUNDER, UserRole.SUPER_ADMIN))],
-):
-    """Confirm a pending settlement. Only the recipient (to_founder) may confirm (D4)."""
-    stmt = (
-        select(FounderSettlement)
-        .options(selectinload(FounderSettlement.from_founder), selectinload(FounderSettlement.to_founder))
-        .where(FounderSettlement.id == settlement_id)
-    )
-    if db.bind and db.bind.dialect.name == "postgresql":
-        stmt = stmt.with_for_update()
-    settlement = (await db.execute(stmt)).scalar_one_or_none()
-    if not settlement:
-        raise HTTPException(status_code=404, detail="Settlement not found.")
-
-    if not settlement.to_founder or settlement.to_founder.user_id != current_user.id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Only the recipient founder can confirm this settlement.",
-        )
-
-    if settlement.status == FounderSettlementStatus.CONFIRMED.value:
-        names = await _user_names_map(db, {settlement.recorded_by_id, settlement.confirmed_by_id, settlement.rejected_by_id})
-        return _to_settlement_record(settlement, names)
-
-    if settlement.status == "REJECTED":
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Cannot confirm a rejected settlement.")
+    await db.flush()
 
     await post_shared_event(
         db,
@@ -1039,24 +1000,28 @@ async def confirm_founder_settlement(
         source_document=settlement.settlement_number,
     )
 
-    settlement.status = FounderSettlementStatus.CONFIRMED.value
-    settlement.confirmed_by_id = current_user.id
-    settlement.confirmed_at = datetime.now(timezone.utc)
     await db.commit()
     await db.refresh(settlement)
 
-    names = await _user_names_map(db, {settlement.recorded_by_id, settlement.confirmed_by_id, settlement.rejected_by_id})
-    return _to_settlement_record(settlement, names)
+    loaded = (
+        await db.execute(
+            select(FounderSettlement)
+            .options(selectinload(FounderSettlement.from_founder), selectinload(FounderSettlement.to_founder))
+            .where(FounderSettlement.id == settlement.id)
+        )
+    ).scalar_one()
+    names = await _user_names_map(db, {loaded.recorded_by_id, loaded.confirmed_by_id, loaded.rejected_by_id})
+    return _to_settlement_record(loaded, names)
 
 
-@router.post("/settlements/{settlement_id}/reject", response_model=FounderSettlementRecord)
-async def reject_founder_settlement(
+@router.post("/settlements/{settlement_id}/void", response_model=FounderSettlementRecord)
+async def void_founder_settlement(
     settlement_id: str,
     payload: VoidReasonRequest,
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(require_roles(UserRole.FOUNDER, UserRole.SUPER_ADMIN))],
 ):
-    """Reject a pending settlement. Only the recipient (to_founder) may reject (D4)."""
+    """Void a posted settlement by posting a reversal TRANSFER SharedEvent + JE (reason required)."""
     stmt = (
         select(FounderSettlement)
         .options(selectinload(FounderSettlement.from_founder), selectinload(FounderSettlement.to_founder))
@@ -1068,22 +1033,41 @@ async def reject_founder_settlement(
     if not settlement:
         raise HTTPException(status_code=404, detail="Settlement not found.")
 
-    if not settlement.to_founder or settlement.to_founder.user_id != current_user.id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Only the recipient founder can reject this settlement.",
-        )
+    if settlement.status == "VOIDED":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Settlement is already voided.")
 
-    if settlement.status != FounderSettlementStatus.PENDING.value:
+    if settlement.status != FounderSettlementStatus.CONFIRMED.value:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=f"Cannot reject settlement in '{settlement.status}' state.",
+            detail=f"Only CONFIRMED settlements can be voided (current: '{settlement.status}').",
         )
 
-    settlement.status = "REJECTED"
+    event = (
+        await db.execute(
+            select(SharedEvent).where(
+                SharedEvent.source_type == "SETTLEMENT",
+                SharedEvent.source_id == settlement.id,
+                SharedEvent.reversal_of_id.is_(None),
+            )
+        )
+    ).scalar_one_or_none()
+    if not event:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="No posted shared event found for this settlement.",
+        )
+
+    await reverse_shared_event(
+        db,
+        original_event_id=event.id,
+        reason=payload.reason,
+        reversed_by=current_user.id,
+    )
+
+    settlement.status = "VOIDED"
     settlement.rejected_by_id = current_user.id
     settlement.rejected_at = datetime.now(timezone.utc)
-    settlement.reject_reason = payload.reason.strip()
+    settlement.reject_reason = payload.reason
     await db.commit()
     await db.refresh(settlement)
 

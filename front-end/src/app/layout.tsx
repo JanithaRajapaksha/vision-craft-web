@@ -5,9 +5,9 @@ export const metadata: Metadata = {
   title: "VisionCraft – 3D Printing & CNC PCB Fabrication",
   description: "VisionCraft Centralized Operating System for FDM 3D Printing, CNC PCB Fabrication, and Engineering Services",
   icons: {
-    icon: "/logo.jpg",
-    shortcut: "/logo.jpg",
-    apple: "/logo.jpg",
+    icon: "/logo-icon.png",
+    shortcut: "/logo-icon.png",
+    apple: "/logo-icon.png",
   },
 };
 

@@ -46,7 +46,7 @@ export default function HomePage() {
   const services = [
     {
       title: "3D Printing Services",
-      image: "/images/3d_printing_services.png",
+      image: "/images/showcase_3dprint.jpg",
       tag: "FDM Manufacturing",
       description:
         "High-precision FDM 3D printing for functional prototypes, mechanical replacement parts, and low-volume production batches. Printed in PLA+, PETG, ABS, and TPU flexible filaments.",
@@ -60,7 +60,7 @@ export default function HomePage() {
     },
     {
       title: "PCB Printing (CNC Circuit Milling)",
-      image: "/images/pcb_services.png",
+      image: "/images/showcase_pcb.jpg",
       tag: "Hardware Prototyping",
       description:
         "Precision CNC circuit isolation milling on single and double-sided copper-clad boards with Excellon drill routing for rapid electronics prototyping without waiting weeks for overseas shipping.",
@@ -74,7 +74,7 @@ export default function HomePage() {
     },
     {
       title: "Custom Enclosures & Casings",
-      image: "/images/custom_enclosures.png",
+      image: "/images/showcase_enclosure.jpg",
       tag: "Product Packaging",
       description:
         "Precision-fitted custom enclosures designed specifically for your PCBs, sensors, relays, IoT nodes, and mechanical assemblies with screw mounts, snap-fits, and cable grommets.",
@@ -88,7 +88,7 @@ export default function HomePage() {
     },
     {
       title: "Electronic Projects & Prototyping",
-      image: "/images/electronic_projects.jpg",
+      image: "/images/showcase_electronics.jpg",
       tag: "Embedded Systems",
       description:
         "End-to-end engineering support for student and industrial electronics projects. From circuit design and component selection to embedded firmware and full system integration.",
@@ -102,7 +102,7 @@ export default function HomePage() {
     },
     {
       title: "3D CAD Modelling & Design Assistance",
-      image: "/images/design_assistance.png",
+      image: "/images/showcase_cad.jpg",
       tag: "CAD Engineering",
       description:
         "Parametric CAD modeling, reverse engineering from physical components, STL polygon mesh fixing, and Design for Additive Manufacturing (DFAM) optimization.",
@@ -116,7 +116,7 @@ export default function HomePage() {
     },
     {
       title: "Crafts, Architectural & Decorative Prints",
-      image: "/images/crafts_decorative_prints.png",
+      image: "/images/showcase_model.jpg",
       tag: "Custom Fabrication",
       description:
         "Precision architectural scale models, artistic creations, customized company nameplates, trophies, and intricate decorative prints manufactured with immaculate surface finish.",
@@ -161,7 +161,7 @@ export default function HomePage() {
           <Link href="/" className="flex items-center space-x-3 group">
             <div className="w-11 h-11 rounded-xl bg-slate-900 border border-slate-700/80 p-1 flex items-center justify-center shadow-lg group-hover:border-blue-500 transition-colors">
               <Image
-                src="/logo.jpg"
+                src="/logo-icon.png"
                 alt="VisionCraft Logo"
                 width={36}
                 height={36}
@@ -426,6 +426,79 @@ export default function HomePage() {
         </div>
       </section>
 
+      {/* Showcase Gallery */}
+      <section id="showcase" className="py-20 bg-slate-900/60 border-t border-slate-800">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="text-center max-w-2xl mx-auto mb-16">
+            <span className="text-xs font-bold text-blue-400 uppercase tracking-wider block mb-2">
+              Portfolio
+            </span>
+            <h2 className="text-3xl sm:text-4xl font-extrabold text-white tracking-tight">
+              Manufactured Works Showcase
+            </h2>
+            <p className="mt-2 text-xs sm:text-sm text-slate-400">
+              A sample of actual client parts, electronics enclosures, and custom prototypes manufactured by VisionCraft.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+            {[
+              {
+                title: "Custom Sensor Housing & Box",
+                category: "Custom Enclosure",
+                image: "/images/custom_enclosures.png",
+              },
+              {
+                title: "Electronic Hardware Development",
+                category: "Electronics",
+                image: "/images/electronic_projects.jpg",
+              },
+              {
+                title: "Precision PCB Prototyping",
+                category: "PCB Engineering",
+                image: "/images/pcb_services.png",
+              },
+              {
+                title: "Additive Functional Prototype",
+                category: "3D Printing",
+                image: "/images/3d_printing_services.png",
+              },
+              {
+                title: "CAD Mesh Optimization & Design",
+                category: "Design Assistance",
+                image: "/images/design_assistance.png",
+              },
+              {
+                title: "Architectural & Creative Model",
+                category: "Crafts & Models",
+                image: "/images/crafts_decorative_prints.png",
+              },
+            ].map((item, idx) => (
+              <div
+                key={idx}
+                className="group relative rounded-2xl overflow-hidden bg-slate-950 border border-slate-800 shadow-md hover:border-slate-700 transition"
+              >
+                <div className="relative h-64 w-full">
+                  <Image
+                    src={item.image}
+                    alt={item.title}
+                    fill
+                    className="object-cover group-hover:scale-105 transition-transform duration-500"
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/20 to-transparent" />
+                  <div className="absolute bottom-4 left-4 right-4">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-blue-400 bg-blue-950/80 px-2 py-0.5 rounded border border-blue-800/60 inline-block mb-1">
+                      {item.category}
+                    </span>
+                    <h4 className="text-sm font-bold text-white block">{item.title}</h4>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
       {/* Services Section */}
       <section id="services" className="py-20 bg-slate-900/50 border-t border-b border-slate-800/80">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
@@ -605,79 +678,6 @@ export default function HomePage() {
                 </div>
               </div>
             </div>
-          </div>
-        </div>
-      </section>
-
-      {/* Showcase Gallery */}
-      <section id="showcase" className="py-20 bg-slate-900/60 border-t border-slate-800">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="text-center max-w-2xl mx-auto mb-16">
-            <span className="text-xs font-bold text-blue-400 uppercase tracking-wider block mb-2">
-              Portfolio
-            </span>
-            <h2 className="text-3xl sm:text-4xl font-extrabold text-white tracking-tight">
-              Manufactured Works Showcase
-            </h2>
-            <p className="mt-2 text-xs sm:text-sm text-slate-400">
-              A sample of actual client parts, electronics enclosures, and custom prototypes manufactured by VisionCraft.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-            {[
-              {
-                title: "Custom Sensor Housing & Box",
-                category: "Custom Enclosure",
-                image: "/images/custom_enclosures.png",
-              },
-              {
-                title: "Electronic Hardware Development",
-                category: "Electronics",
-                image: "/images/electronic_projects.jpg",
-              },
-              {
-                title: "Precision PCB Prototyping",
-                category: "PCB Engineering",
-                image: "/images/pcb_services.png",
-              },
-              {
-                title: "Additive Functional Prototype",
-                category: "3D Printing",
-                image: "/images/3d_printing_services.png",
-              },
-              {
-                title: "CAD Mesh Optimization & Design",
-                category: "Design Assistance",
-                image: "/images/design_assistance.png",
-              },
-              {
-                title: "Architectural & Creative Model",
-                category: "Crafts & Models",
-                image: "/images/crafts_decorative_prints.png",
-              },
-            ].map((item, idx) => (
-              <div
-                key={idx}
-                className="group relative rounded-2xl overflow-hidden bg-slate-950 border border-slate-800 shadow-md hover:border-slate-700 transition"
-              >
-                <div className="relative h-64 w-full">
-                  <Image
-                    src={item.image}
-                    alt={item.title}
-                    fill
-                    className="object-cover group-hover:scale-105 transition-transform duration-500"
-                  />
-                  <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/20 to-transparent" />
-                  <div className="absolute bottom-4 left-4 right-4">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-blue-400 bg-blue-950/80 px-2 py-0.5 rounded border border-blue-800/60 inline-block mb-1">
-                      {item.category}
-                    </span>
-                    <h4 className="text-sm font-bold text-white block">{item.title}</h4>
-                  </div>
-                </div>
-              </div>
-            ))}
           </div>
         </div>
       </section>
@@ -876,7 +876,7 @@ export default function HomePage() {
             <div className="flex items-center space-x-3">
               <div className="w-9 h-9 rounded-lg bg-slate-900 border border-slate-700/80 p-1 flex items-center justify-center">
                 <Image
-                  src="/logo.jpg"
+                  src="/logo-icon.png"
                   alt="VisionCraft Logo"
                   width={28}
                   height={28}

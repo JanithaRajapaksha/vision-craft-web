@@ -6,6 +6,7 @@ import { Sidebar } from "@/components/layout/sidebar";
 import { Header } from "@/components/layout/header";
 import { PCBViewer, DrillHoleData, PadData } from "@/components/3d/pcb-viewer";
 import { formatLKR } from "@/lib/utils";
+import { buildWhatsAppUrl, BUSINESS_WHATSAPP_NUMBER } from "@/lib/whatsapp";
 import { getStoredUser, getStoredToken, isFounder, AuthUser } from "@/lib/auth";
 import {
   Cpu,
@@ -40,9 +41,11 @@ interface PCBAnalysis {
   hole_count: number;
   top_pad_count: number;
   bottom_pad_count: number;
-  rate_per_cm2_lkr: string;
-  calculated_price_lkr: string;
-  formula_applied: string;
+  // Internal fields (returned to founders/staff only)
+  rate_per_cm2_lkr?: string;
+  calculated_price_lkr?: string;
+  suggested_price_lkr?: string;
+  formula_applied?: string;
   identified_layers: Record<string, string>;
   drills: DrillHoleData[];
   top_pads: PadData[];
@@ -65,8 +68,8 @@ interface QuotationItem {
   filament_grams: string;
   estimated_hours: string;
   quantity: number;
-  unit_price_lkr: string;
-  total_price_lkr: string;
+  unit_price_lkr?: string;
+  total_price_lkr?: string;
 }
 
 interface Quotation {
@@ -76,10 +79,11 @@ interface Quotation {
   customer_phone?: string;
   customer_email?: string;
   status: string;
-  subtotal_lkr: string;
-  discount_lkr: string;
-  total_amount_lkr: string;
+  subtotal_lkr?: string;
+  discount_lkr?: string;
+  total_amount_lkr?: string;
   estimated_amount_lkr?: string;
+  final_amount_lkr?: string | null;
   valid_until: string;
   notes?: string;
   estimate_notice?: string;
@@ -94,8 +98,8 @@ interface OrderItem {
   title: string;
   material: string;
   quantity: number;
-  unit_price_lkr: string;
-  total_price_lkr: string;
+  unit_price_lkr?: string;
+  total_price_lkr?: string;
 }
 
 interface Order {
@@ -106,8 +110,8 @@ interface Order {
   customer_email?: string;
   status: string;
   payment_status: string;
-  paid_amount_lkr: string;
-  total_amount_lkr: string;
+  paid_amount_lkr?: string;
+  total_amount_lkr?: string;
   assigned_partner: string;
   notes?: string;
   created_at: string;
@@ -155,10 +159,14 @@ export default function EngineeringPCBPage() {
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Fetch internal rate from business setting
+  // Fetch internal rate from business setting (founders only)
   const fetchConfiguredRate = async (): Promise<number> => {
     try {
-      const res = await fetch("/api/v1/pcb/settings/milling-rate");
+      const token = getStoredToken();
+      if (!token) return 15.0;
+      const res = await fetch("/api/v1/pcb/settings/milling-rate", {
+        headers: { Authorization: `Bearer ${token}` },
+      });
       if (res.ok) {
         const data = await res.json();
         const rate = parseFloat(data.milling_rate_per_cm2_lkr) || 15.0;
@@ -181,21 +189,27 @@ export default function EngineeringPCBPage() {
       setCustomerEmail(user.email || "");
       if (user.phone) setCustomerPhone(user.phone);
     }
-    fetchConfiguredRate().then((rate) => {
-      loadBenchmarkBoard(rate);
-    });
+    if (isFounder(user)) {
+      fetchConfiguredRate().then(() => {
+        loadBenchmarkBoard();
+      });
+    } else {
+      loadBenchmarkBoard();
+    }
   }, []);
 
   // 1-Click Benchmark Board Loader
-  const loadBenchmarkBoard = async (rateOverride?: number) => {
+  const loadBenchmarkBoard = async () => {
     setAnalyzing(true);
     setErrorMessage(null);
     try {
-      const rate = rateOverride || ratePerCm2;
-      const res = await fetch(
-        `/api/v1/pcb/sample-board?rate_per_cm2_lkr=${rate}&pcb_thickness_mm=1.6`,
-        { method: "POST" }
-      );
+      const token = getStoredToken();
+      const headers: Record<string, string> = {};
+      if (token) headers["Authorization"] = `Bearer ${token}`;
+      const res = await fetch(`/api/v1/pcb/sample-board?pcb_thickness_mm=1.6`, {
+        method: "POST",
+        headers,
+      });
       if (!res.ok) {
         const err = await res.json().catch(() => ({ detail: "Failed to generate sample PCB." }));
         throw new Error(err.detail || "Sample PCB failed to generate.");
@@ -238,6 +252,7 @@ export default function EngineeringPCBPage() {
           ...analysis,
           rate_per_cm2_lkr: updated.toFixed(2),
           calculated_price_lkr: calcPrice.toFixed(2),
+          suggested_price_lkr: calcPrice.toFixed(2),
           formula_applied: `${analysis.area_cm2} cm² × ${updated.toFixed(2)} LKR/cm² (Single-Sided CNC Board Milling)`,
         });
       }
@@ -262,12 +277,16 @@ export default function EngineeringPCBPage() {
       for (let i = 0; i < files.length; i++) {
         formData.append("files", files[i]);
       }
-      formData.append("rate_per_cm2_lkr", ratePerCm2.toString());
       formData.append("pcb_thickness_mm", "1.6");
       formData.append("solder_mask_color", "Bare Copper");
 
+      const token = getStoredToken();
+      const headers: Record<string, string> = {};
+      if (token) headers["Authorization"] = `Bearer ${token}`;
+
       const res = await fetch("/api/v1/pcb/upload-and-analyze", {
         method: "POST",
+        headers,
         body: formData,
       });
 
@@ -313,10 +332,8 @@ export default function EngineeringPCBPage() {
           thickness_mm: 1.6,
           solder_mask_color: "Bare Copper CNC",
           quantity: orderQuantity,
-          rate_per_cm2_lkr: analysis.rate_per_cm2_lkr,
-          unit_price_lkr: analysis.calculated_price_lkr,
           notes: orderNotes || undefined,
-          created_by_partner: isFounder(currentUser) ? currentPartner : "Website Estimate Request",
+          created_by_partner: isFounder(currentUser) ? currentPartner : "Website Quote Request",
         }),
       });
 
@@ -366,7 +383,6 @@ export default function EngineeringPCBPage() {
           thickness_mm: 1.6,
           solder_mask_color: "Bare Copper CNC",
           quantity: orderQuantity,
-          unit_price_lkr: analysis.calculated_price_lkr,
           assigned_partner: isFounder(currentUser) ? assignedPartner : "Janitha",
           notes: orderNotes || undefined,
         }),
@@ -527,15 +543,6 @@ export default function EngineeringPCBPage() {
 
             {/* Scrollable Configuration Controls */}
             <div className="flex-1 overflow-y-auto p-4 space-y-4 text-xs">
-              {/* Mandatory Quotation Notice Banner */}
-              <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-amber-800 text-[11px] leading-relaxed flex items-start space-x-2 shadow-xs">
-                <Info className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                <div>
-                  <strong className="font-bold block text-amber-900">Quotation Estimate Notice:</strong>
-                  Calculated price is an initial estimate based on board dimensions. Final pricing is confirmed after technical toolpath and machining review.
-                </div>
-              </div>
-
               {/* 1. File Upload Dropzone */}
               <div>
                 <label className="block text-[11px] font-bold text-slate-700 mb-1.5 uppercase tracking-wider">
@@ -599,37 +606,37 @@ export default function EngineeringPCBPage() {
                   </span>
                 </div>
 
-                {/* Milling Rate Display (Internal Business Setting) */}
-                <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-1.5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-bold text-slate-700 uppercase tracking-wider">
-                      Business Milling Rate:
-                    </span>
-                    <span className="text-sm font-mono font-bold text-emerald-800">
-                      {ratePerCm2.toFixed(2)} LKR / cm²
-                    </span>
-                  </div>
-                  <p className="text-[10px] text-slate-500">
-                    Configured internally by VisionCraft. Minimum job charge: LKR 500.00.
-                  </p>
-                  {isFounder(currentUser) && (
-                    <div className="pt-1.5 border-t border-slate-200 flex justify-end">
+                {/* Milling Rate Display (Founders Only) */}
+                {isFounder(currentUser) && (
+                  <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-bold text-amber-900 uppercase tracking-wider">
+                        Internal Milling Rate (founders only):
+                      </span>
+                      <span className="text-sm font-mono font-bold text-amber-950">
+                        {ratePerCm2.toFixed(2)} LKR / cm²
+                      </span>
+                    </div>
+                    <p className="text-[10px] text-amber-800">
+                      Hidden from customers. Minimum suggested job charge: LKR 500.00.
+                    </p>
+                    <div className="pt-1.5 border-t border-amber-200 flex justify-end">
                       <button
                         type="button"
                         onClick={() => {
                           setNewRateInput(ratePerCm2.toFixed(2));
                           setIsRateModalOpen(true);
                         }}
-                        className="text-[11px] text-blue-600 hover:text-blue-800 font-bold hover:underline cursor-pointer"
+                        className="text-[11px] text-blue-700 hover:text-blue-900 font-bold hover:underline cursor-pointer"
                       >
-                        Adjust Business Rate (Founders Only)
+                        Adjust Business Rate
                       </button>
                     </div>
-                  )}
-                </div>
+                  </div>
+                )}
               </div>
 
-              {/* 3. Real-Time Sizing & Pricing Card */}
+              {/* 3. Real-Time Sizing Card (NO customer-facing price/rate/cost) */}
               {analysis && (
                 <div className="bg-slate-900 text-white rounded-xl p-4 shadow-xl border border-slate-800 space-y-3">
                   <div className="flex items-center justify-between border-b border-slate-800 pb-2">
@@ -682,50 +689,42 @@ export default function EngineeringPCBPage() {
                     </div>
                   </div>
 
-                  {/* Calculated Price Showcase */}
-                  <div className="pt-2 border-t border-slate-800 flex items-end justify-between">
-                    <div>
-                      <span className="text-[10px] text-slate-400 block uppercase font-bold tracking-wider">
-                        Estimated Unit Milling Price
-                      </span>
-                      <span className="text-[10px] text-slate-500 font-mono">
-                        {analysis.formula_applied}
-                      </span>
+                  {/* Founders-only internal suggested price */}
+                  {isFounder(currentUser) && analysis.suggested_price_lkr && (
+                    <div className="pt-2 border-t border-slate-800 flex items-end justify-between">
+                      <div>
+                        <span className="text-[10px] text-amber-300 block uppercase font-bold tracking-wider">
+                          Internal Suggested Price (founders only)
+                        </span>
+                        <span className="text-[10px] text-slate-400 font-mono">
+                          {analysis.formula_applied}
+                        </span>
+                      </div>
+                      <div className="text-right">
+                        <span className="text-lg font-black text-amber-300 font-mono tracking-tight block">
+                          {formatLKR(analysis.suggested_price_lkr)}
+                        </span>
+                      </div>
                     </div>
-                    <div className="text-right">
-                      <span className="text-xl font-black text-emerald-400 font-mono tracking-tight block">
-                        {formatLKR(analysis.calculated_price_lkr)}
-                      </span>
-                    </div>
-                  </div>
+                  )}
                 </div>
               )}
             </div>
 
-            {/* Bottom Commercial Action Buttons */}
+            {/* Bottom Commercial Action Button: Request a quote */}
             {analysis && (
-              <div className="p-4 bg-slate-50 border-t border-slate-200 space-y-2 shrink-0">
-                <div className="flex gap-2">
-                  {/* [Get Estimate Quotation] Button */}
-                  <button
-                    type="button"
-                    onClick={() => setIsQuoteModalOpen(true)}
-                    className="flex-1 flex items-center justify-center space-x-1.5 py-2.5 px-3 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl font-bold text-xs shadow-md transition-all cursor-pointer"
-                  >
-                    <FileText className="w-4 h-4 text-white" />
-                    <span>Get Estimate Quotation</span>
-                  </button>
-
-                  {/* [Place Milling Order] Button - Open to Guests & Customers */}
-                  <button
-                    type="button"
-                    onClick={() => setIsOrderModalOpen(true)}
-                    className="flex-1 flex items-center justify-center space-x-1.5 py-2.5 px-3 bg-slate-900 hover:bg-slate-800 text-white rounded-xl font-bold text-xs shadow-md transition-all cursor-pointer"
-                  >
-                    <ShoppingBag className="w-4 h-4 text-emerald-400" />
-                    <span>Place Milling Order</span>
-                  </button>
-                </div>
+              <div className="p-4 bg-slate-50 border-t border-slate-200 space-y-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setIsQuoteModalOpen(true)}
+                  className="w-full flex items-center justify-center space-x-1.5 py-2.5 px-3 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl font-bold text-xs shadow-md transition-all cursor-pointer"
+                >
+                  <FileText className="w-4 h-4 text-white" />
+                  <span>Request a quote</span>
+                </button>
+                <p className="text-[10px] text-slate-500 text-center">
+                  Our team will review your Gerber files and send you the final price.
+                </p>
               </div>
             )}
           </div>
@@ -744,8 +743,8 @@ export default function EngineeringPCBPage() {
                   <FileText className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="text-sm font-bold tracking-tight">PCB Printing Quotation Request</h3>
-                  <p className="text-[11px] text-slate-400">CNC Copper-Clad Board Milling (Initial Estimate)</p>
+                  <h3 className="text-sm font-bold tracking-tight">Request a quote</h3>
+                  <p className="text-[11px] text-slate-400">Single-sided CNC copper-clad board milling</p>
                 </div>
               </div>
               <button
@@ -758,29 +757,19 @@ export default function EngineeringPCBPage() {
             </div>
 
             <form onSubmit={handleCreateQuotation} className="p-5 space-y-4 text-xs">
-              {/* Mandatory Estimate Warning */}
-              <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-lg text-amber-800 text-[11px] flex items-start space-x-2">
-                <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                <span>
-                  <strong>Notice:</strong> This quotation is an initial estimate. Final pricing may be revised after technical toolpath and machining review.
-                </span>
-              </div>
-
-              {/* Board Summary Card */}
+              {/* Board Summary Card (NO price/rate) */}
               <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 flex items-center justify-between">
                 <div>
                   <span className="font-bold text-slate-900 block truncate max-w-[220px]">
                     {analysis.board_name}
                   </span>
                   <span className="text-[10px] text-slate-500 font-medium">
-                    {analysis.area_cm2} cm² • {boardType === "SINGLE" ? "Single-Sided" : "Double-Sided"} • FR4 1.6mm
+                    Single-Sided · FR4 1.6mm
                   </span>
                 </div>
-                <div className="text-right">
-                  <span className="text-[10px] text-slate-400 block uppercase font-bold">Estimated Unit Price</span>
-                  <span className="font-extrabold text-emerald-900 font-mono text-sm">
-                    {formatLKR(analysis.calculated_price_lkr)}
-                  </span>
+                <div className="text-right font-mono text-[11px] text-slate-700">
+                  <span className="block font-bold">{analysis.area_cm2} cm²</span>
+                  <span className="text-slate-500">{analysis.width_mm} × {analysis.length_mm} mm</span>
                 </div>
               </div>
 
@@ -859,16 +848,6 @@ export default function EngineeringPCBPage() {
                   </div>
                 </div>
 
-                {/* Total Preview */}
-                <div className="flex justify-between items-center px-1">
-                  <span className="text-xs font-bold text-slate-600">Estimated Total:</span>
-                  <span className="text-base font-extrabold text-emerald-900 font-mono">
-                    {formatLKR(
-                      (parseFloat(analysis.calculated_price_lkr) * orderQuantity).toFixed(2)
-                    )}
-                  </span>
-                </div>
-
                 <div>
                   <label className="block text-[11px] font-bold text-slate-700 mb-1">
                     Special Milling Instructions
@@ -897,7 +876,7 @@ export default function EngineeringPCBPage() {
                   className="px-5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg font-bold shadow-md transition-all cursor-pointer disabled:opacity-50 flex items-center space-x-1.5"
                 >
                   <FileText className="w-4 h-4" />
-                  <span>{commercialSubmitting ? "Submitting..." : "Submit Quotation Request"}</span>
+                  <span>{commercialSubmitting ? "Submitting..." : "Submit Quote Request"}</span>
                 </button>
               </div>
             </form>
@@ -942,11 +921,9 @@ export default function EngineeringPCBPage() {
                     {analysis.area_cm2} cm² • Single-Sided FR4 Copper-Clad
                   </span>
                 </div>
-                <div className="text-right">
-                  <span className="text-[10px] text-slate-400 block uppercase font-bold">Estimated Unit Price</span>
-                  <span className="font-extrabold text-emerald-900 font-mono text-sm">
-                    {formatLKR(analysis.calculated_price_lkr)}
-                  </span>
+                <div className="text-right font-mono text-[11px] text-emerald-900">
+                  <span className="block font-bold">{analysis.area_cm2} cm²</span>
+                  <span className="text-emerald-700">{analysis.width_mm} × {analysis.length_mm} mm</span>
                 </div>
               </div>
 
@@ -1043,13 +1020,11 @@ export default function EngineeringPCBPage() {
                   </div>
                 </div>
 
-                {/* Total Value */}
+                {/* Pricing note */}
                 <div className="flex justify-between items-center px-1">
-                  <span className="text-xs font-bold text-slate-600">Estimated Total Amount:</span>
-                  <span className="text-base font-extrabold text-slate-900 font-mono">
-                    {formatLKR(
-                      (parseFloat(analysis.calculated_price_lkr) * orderQuantity).toFixed(2)
-                    )}
+                  <span className="text-xs font-bold text-slate-600">Pricing:</span>
+                  <span className="text-xs font-semibold text-slate-500">
+                    Confirmed after quote review
                   </span>
                 </div>
 
@@ -1098,7 +1073,7 @@ export default function EngineeringPCBPage() {
             <div className="bg-emerald-600 px-5 py-4 text-white flex items-center justify-between">
               <div className="flex items-center space-x-2">
                 <CheckCircle2 className="w-5 h-5 text-white" />
-                <h3 className="text-sm font-bold">Estimated Quotation Submitted</h3>
+                <h3 className="text-sm font-bold">Quote Request Received</h3>
               </div>
               <button
                 onClick={() => setQuoteSuccessOpen(false)}
@@ -1131,8 +1106,8 @@ export default function EngineeringPCBPage() {
                 </div>
               </div>
 
-              <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-lg text-amber-800 text-[11px]">
-                {createdQuotation.estimate_notice || "Notice: This quotation is an initial estimate. The final price may change after technical toolpath review."}
+              <div className="p-2.5 bg-blue-50 border border-blue-200 rounded-lg text-blue-900 text-[11px]">
+                {createdQuotation.estimate_notice || "Our team will review your Gerber files and send you the final price."}
               </div>
 
               <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2">
@@ -1141,7 +1116,7 @@ export default function EngineeringPCBPage() {
                   <strong className="text-slate-900">{createdQuotation.customer_name}</strong>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-slate-500">Item:</span>
+                  <span className="text-slate-500">Board:</span>
                   <strong className="text-slate-900 truncate max-w-[200px]">
                     {createdQuotation.items[0]?.title}
                   </strong>
@@ -1150,13 +1125,33 @@ export default function EngineeringPCBPage() {
                   <span className="text-slate-500">Quantity:</span>
                   <strong className="text-slate-900">{createdQuotation.items[0]?.quantity} pcs</strong>
                 </div>
-                <div className="flex justify-between border-t border-slate-200 pt-2 text-sm font-bold">
-                  <span className="text-slate-700">Estimated Total:</span>
-                  <span className="text-emerald-900 font-mono">
-                    {formatLKR(createdQuotation.estimated_amount_lkr || createdQuotation.total_amount_lkr)}
-                  </span>
-                </div>
               </div>
+
+              <a
+                href={buildWhatsAppUrl(
+                  [
+                    `*VisionCraft PCB Quote Request*`,
+                    `Reference: *${createdQuotation.quotation_number}*`,
+                    `Name: ${createdQuotation.customer_name}`,
+                    createdQuotation.customer_phone ? `Phone: ${createdQuotation.customer_phone}` : null,
+                    createdQuotation.customer_email ? `Email: ${createdQuotation.customer_email}` : null,
+                    createdQuotation.items[0] ? `Board: ${createdQuotation.items[0].title}` : null,
+                    createdQuotation.items[0] ? `Quantity: ${createdQuotation.items[0].quantity} pcs` : null,
+                    analysis ? `Size / Area: ${analysis.width_mm} × ${analysis.length_mm} mm (${analysis.area_cm2} cm²)` : null,
+                    createdQuotation.notes ? `Notes: ${createdQuotation.notes}` : null,
+                    ``,
+                    `Hi VisionCraft, I just submitted a single-sided PCB quote request. Please send me the final price!`,
+                  ]
+                    .filter(Boolean)
+                    .join("\n"),
+                  BUSINESS_WHATSAPP_NUMBER
+                )}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full py-2.5 px-4 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-lg text-xs flex items-center justify-center space-x-1.5 transition"
+              >
+                <span>Notify on WhatsApp</span>
+              </a>
 
               <div className="pt-2 flex items-center justify-between">
                 <Link
@@ -1229,12 +1224,14 @@ export default function EngineeringPCBPage() {
                   <span className="text-slate-500">Process:</span>
                   <strong className="text-emerald-700">Single-Sided CNC Board Milling</strong>
                 </div>
-                <div className="flex justify-between border-t border-slate-200 pt-2 text-sm font-bold">
-                  <span className="text-slate-700">Estimated Total:</span>
-                  <span className="text-emerald-900 font-mono">
-                    {formatLKR(createdOrder.total_amount_lkr)}
-                  </span>
-                </div>
+                {createdOrder.total_amount_lkr && (
+                  <div className="flex justify-between border-t border-slate-200 pt-2 text-sm font-bold">
+                    <span className="text-slate-700">Total:</span>
+                    <span className="text-emerald-900 font-mono">
+                      {formatLKR(createdOrder.total_amount_lkr)}
+                    </span>
+                  </div>
+                )}
               </div>
 
               {!currentUser && (

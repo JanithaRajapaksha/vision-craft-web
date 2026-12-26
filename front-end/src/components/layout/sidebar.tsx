@@ -76,7 +76,7 @@ export function Sidebar({ onOpenQuickExpense }: SidebarProps) {
           <Link href="/admin" className="flex items-center space-x-2.5 overflow-hidden">
             <div className="w-9 h-9 rounded-lg overflow-hidden bg-slate-800 flex items-center justify-center shrink-0 border border-slate-700 shadow-sm">
               <Image
-                src="/logo.jpg"
+                src="/logo-icon.png"
                 alt="VisionCraft"
                 width={36}
                 height={36}

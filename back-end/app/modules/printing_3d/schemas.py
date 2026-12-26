@@ -11,7 +11,8 @@ class DimensionsMM(BaseModel):
     z: float
 
 
-class SliceEstimateResponse(BaseModel):
+class SliceEstimatePublicResponse(BaseModel):
+    """Public/customer slicing response: strictly NO price, rate, cost, or formula fields."""
     job_id: str
     cad_model_id: str
     filename: str
@@ -25,18 +26,13 @@ class SliceEstimateResponse(BaseModel):
     has_supports: bool = False
     support_grams: Decimal = Decimal("0.00")
     support_volume_cm3: Decimal = Decimal("0.00")
-    
-    # Telemetry
+
+    # Telemetry only
     filament_used_grams: Decimal
     filament_used_length_mm: Decimal
     estimated_duration_seconds: int
     estimated_duration_formatted: str
     layer_count: int
-
-    # Pricing (Hardcoded 28 LKR/g baseline)
-    rate_per_gram_lkr: Decimal
-    calculated_price_lkr: Decimal
-    formula_applied: str
 
     gcode_download_url: Optional[str] = None
     created_at: datetime
@@ -44,15 +40,26 @@ class SliceEstimateResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-class SlicingJobListItem(BaseModel):
+class SliceEstimateResponse(SliceEstimatePublicResponse):
+    """Founder/internal slicing response including suggested price from grams."""
+    rate_per_gram_lkr: Decimal
+    calculated_price_lkr: Decimal
+    suggested_price_lkr: Decimal
+    formula_applied: str
+
+
+class SlicingJobPublicListItem(BaseModel):
     id: str
     filename: str
     material: str
     infill_percentage: int
     filament_grams: Decimal
     duration_formatted: str
-    price_lkr: Decimal
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class SlicingJobListItem(SlicingJobPublicListItem):
+    price_lkr: Decimal
 

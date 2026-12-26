@@ -33,9 +33,10 @@ interface QuotationItem {
   id: string;
   title: string;
   material: string;
+  filament_grams?: string;
   quantity: number;
-  unit_price_lkr: string;
-  total_price_lkr: string;
+  unit_price_lkr?: string;
+  total_price_lkr?: string;
 }
 
 interface CustomerInvoice {
@@ -45,8 +46,8 @@ interface CustomerInvoice {
   customer_name: string;
   customer_phone?: string;
   customer_email?: string;
-  subtotal_lkr: string;
-  discount_lkr: string;
+  subtotal_lkr?: string;
+  discount_lkr?: string;
   total_amount_lkr: string;
   status: string;
   issue_date: string;
@@ -60,10 +61,10 @@ interface CustomerQuotation {
   id: string;
   quotation_number: string;
   status: string;
-  subtotal_lkr: string;
-  total_amount_lkr: string;
+  subtotal_lkr?: string;
+  total_amount_lkr?: string;
   estimated_amount_lkr?: string;
-  final_amount_lkr?: string;
+  final_amount_lkr?: string | null;
   price_revision_notes?: string;
   estimate_notice?: string;
   valid_until: string;
@@ -78,8 +79,8 @@ interface OrderItem {
   title: string;
   material: string;
   quantity: number;
-  unit_price_lkr: string;
-  total_price_lkr: string;
+  unit_price_lkr?: string;
+  total_price_lkr?: string;
 }
 
 interface CustomerOrder {
@@ -87,8 +88,9 @@ interface CustomerOrder {
   order_number: string;
   status: string;
   payment_status: string;
-  paid_amount_lkr: string;
-  total_amount_lkr: string;
+  paid_amount_lkr?: string;
+  total_amount_lkr?: string;
+  final_amount_lkr?: string | null;
   created_at: string;
   items: OrderItem[];
 }
@@ -281,7 +283,7 @@ export default function CustomerPortalPage() {
             <Link href="/" className="flex items-center space-x-2.5">
               <div className="w-8 h-8 rounded-lg overflow-hidden bg-slate-800 flex items-center justify-center shrink-0 border border-slate-700 shadow-md">
                 <Image
-                  src="/logo.jpg"
+                  src="/logo-icon.png"
                   alt="VisionCraft"
                   width={32}
                   height={32}
@@ -487,9 +489,11 @@ export default function CustomerPortalPage() {
                               : isConfirmed
                               ? "PRICE AGREED"
                               : isPriceRevised
-                              ? "PRICE REVISED (ACTION NEEDED)"
+                              ? "FINAL QUOTE READY (ACTION NEEDED)"
                               : isAccepted
-                              ? "ESTIMATE ACCEPTED (IN REVIEW)"
+                              ? "IN REVIEW"
+                              : !quote.final_amount_lkr && !quote.total_amount_lkr
+                              ? "QUOTE REQUESTED (AWAITING PRICE)"
                               : "INITIAL ESTIMATE"}
                           </span>
                         </div>
@@ -499,28 +503,34 @@ export default function CustomerPortalPage() {
                           {quote.items.map((item) => (
                             <div key={item.id} className="text-xs">
                               <span className="font-semibold text-slate-800 block">{item.title}</span>
-                              <div className="text-slate-500 text-[11px] flex items-center gap-3 mt-0.5">
+                              <div className="text-slate-500 text-[11px] flex items-center flex-wrap gap-2 mt-0.5">
                                 <span>Qty: {item.quantity}</span>
                                 <span>•</span>
-                                <span>Material: {item.material}</span>
+                                <span>{item.material}</span>
+                                {parseFloat(item.filament_grams || "0") > 0 && (
+                                  <>
+                                    <span>•</span>
+                                    <span>{item.filament_grams} g</span>
+                                  </>
+                                )}
                               </div>
                             </div>
                           ))}
                         </div>
 
-                        {/* Mandatory Estimate Notice */}
+                        {/* Notice */}
                         <div className="p-2.5 bg-amber-50/70 border border-amber-200/80 rounded-lg text-amber-900 text-[11px] leading-relaxed mb-3">
                           <span className="font-bold block text-amber-950">Notice:</span>
-                          {quote.estimate_notice || "This quotation is an initial estimate. The final price may change after technical toolpath and geometry review."}
+                          {quote.estimate_notice || "Our team will review your request and send you the final price."}
                         </div>
 
-                        {/* Price Revision Notice (If business adjusted final price) */}
-                        {isPriceRevised && (
+                        {/* Final Quote Ready Notice */}
+                        {isPriceRevised && quote.final_amount_lkr && (
                           <div className="p-3 bg-blue-50 border border-blue-200 rounded-lg text-xs space-y-1.5 mb-3">
                             <div className="flex items-center justify-between">
-                              <strong className="text-blue-900">Technical Review Complete</strong>
+                              <strong className="text-blue-900">Final Quote Sent</strong>
                               <span className="font-mono font-bold text-blue-700">
-                                Revised Price: {formatLKR(quote.final_amount_lkr || quote.total_amount_lkr)}
+                                {formatLKR(quote.final_amount_lkr)}
                               </span>
                             </div>
                             {quote.price_revision_notes && (
@@ -537,11 +547,17 @@ export default function CustomerPortalPage() {
                         <div className="flex items-center justify-between">
                           <div>
                             <span className="text-[10px] text-slate-400 block uppercase font-bold">
-                              {quote.final_amount_lkr ? "Final Agreed Price" : "Estimated Amount"}
+                              {quote.final_amount_lkr ? "Final Price" : quote.total_amount_lkr ? "Estimated Amount" : "Price"}
                             </span>
-                            <span className="font-mono text-base font-black text-slate-900">
-                              {formatLKR(quote.final_amount_lkr || quote.estimated_amount_lkr || quote.total_amount_lkr)}
-                            </span>
+                            {quote.final_amount_lkr || quote.total_amount_lkr ? (
+                              <span className="font-mono text-base font-black text-slate-900">
+                                {formatLKR(quote.final_amount_lkr || quote.total_amount_lkr!)}
+                              </span>
+                            ) : (
+                              <span className="text-xs font-semibold text-slate-500">
+                                Pending review
+                              </span>
+                            )}
                           </div>
                           <span className="text-[10px] text-slate-400">
                             {new Date(quote.created_at).toLocaleDateString()}
@@ -550,7 +566,7 @@ export default function CustomerPortalPage() {
 
                         {/* Workflow Action Buttons */}
                         <div className="pt-1">
-                          {isDraftOrPending && (
+                          {isDraftOrPending && (quote.final_amount_lkr || quote.total_amount_lkr) && (
                             <button
                               type="button"
                               onClick={() => handleAcceptEstimate(quote.id)}
@@ -562,7 +578,13 @@ export default function CustomerPortalPage() {
                             </button>
                           )}
 
-                          {isPriceRevised && (
+                          {isDraftOrPending && !quote.final_amount_lkr && !quote.total_amount_lkr && (
+                            <div className="py-2 text-center text-[11px] font-semibold text-slate-600 bg-slate-50 rounded-lg border border-slate-200">
+                              Awaiting quote from our team.
+                            </div>
+                          )}
+
+                          {isPriceRevised && quote.final_amount_lkr && (
                             <button
                               type="button"
                               onClick={() => handleApproveRevisedPrice(quote.id)}
@@ -570,7 +592,7 @@ export default function CustomerPortalPage() {
                               className="w-full py-2 px-3 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold transition shadow-xs cursor-pointer disabled:opacity-50 flex items-center justify-center space-x-1.5"
                             >
                               <CheckCircle2 className="w-3.5 h-3.5" />
-                              <span>{actionLoadingId === quote.id ? "Approving..." : "Approve Revised Final Price"}</span>
+                              <span>{actionLoadingId === quote.id ? "Approving..." : "Approve Final Price"}</span>
                             </button>
                           )}
 
@@ -767,14 +789,28 @@ export default function CustomerPortalPage() {
 
                     <div className="pt-3 border-t border-slate-100 flex justify-between items-center text-xs">
                       <div>
-                        <span className="text-slate-400 block uppercase font-bold text-[10px]">Total Amount</span>
-                        <span className="font-mono font-black text-sm text-slate-900">
-                          {formatLKR(order.total_amount_lkr)}
+                        <span className="text-slate-400 block uppercase font-bold text-[10px]">
+                          {order.total_amount_lkr ? "Total Amount" : "Price"}
                         </span>
+                        {order.total_amount_lkr ? (
+                          <span className="font-mono font-black text-sm text-slate-900">
+                            {formatLKR(order.total_amount_lkr)}
+                          </span>
+                        ) : (
+                          <span className="text-xs font-semibold text-slate-500">
+                            Pending review
+                          </span>
+                        )}
                       </div>
-                      <span className="text-emerald-700 font-bold bg-emerald-50 px-2.5 py-1 rounded-md border border-emerald-200">
-                        {order.payment_status}
-                      </span>
+                      {order.total_amount_lkr ? (
+                        <span className="text-emerald-700 font-bold bg-emerald-50 px-2.5 py-1 rounded-md border border-emerald-200">
+                          {order.payment_status}
+                        </span>
+                      ) : (
+                        <span className="text-slate-600 font-bold bg-slate-100 px-2.5 py-1 rounded-md border border-slate-200">
+                          AWAITING QUOTE
+                        </span>
+                      )}
                     </div>
                   </div>
                 ))}
@@ -843,7 +879,7 @@ export default function CustomerPortalPage() {
                   <div className="flex items-center space-x-2">
                     <div className="w-8 h-8 rounded-lg overflow-hidden bg-slate-900 flex items-center justify-center shrink-0 border border-slate-300">
                       <Image
-                        src="/logo.jpg"
+                        src="/logo-icon.png"
                         alt="VisionCraft"
                         width={32}
                         height={32}
@@ -912,17 +948,9 @@ export default function CustomerPortalPage() {
                         Manufacturing & Prototyping Services as per Quote
                       </td>
                       <td className="py-3 px-4 text-right font-mono font-bold">
-                        {formatLKR(selectedInvoice.subtotal_lkr)}
+                        {formatLKR(selectedInvoice.total_amount_lkr)}
                       </td>
                     </tr>
-                    {parseFloat(selectedInvoice.discount_lkr) > 0 && (
-                      <tr className="text-emerald-700">
-                        <td className="py-2 px-4">Discount Applied</td>
-                        <td className="py-2 px-4 text-right font-mono font-bold">
-                          -{formatLKR(selectedInvoice.discount_lkr)}
-                        </td>
-                      </tr>
-                    )}
                     <tr className="bg-slate-50 font-black text-sm">
                       <td className="py-3 px-4 text-slate-900">Total Payable Amount</td>
                       <td className="py-3 px-4 text-right font-mono text-emerald-900">

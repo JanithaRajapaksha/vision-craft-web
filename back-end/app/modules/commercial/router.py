@@ -51,6 +51,137 @@ from app.modules.commercial.schemas import (
 
 router = APIRouter(prefix="/commercial", tags=["Commercial: Quotations & Orders"])
 
+_INTERNAL_TECH_KEYS = frozenset({
+    "rate_per_gram_lkr",
+    "rate_per_cm2_lkr",
+    "suggested_price_lkr",
+    "suggested_unit_price_lkr",
+    "estimated_price_lkr",
+    "estimated_milling_cost_lkr",
+    "formula_applied",
+    "pricing_breakdown",
+    "discount_lkr",
+    "discount",
+    "milling_rate_lkr",
+    "cost_lkr",
+})
+
+
+def _is_staff_user(user: Optional[User]) -> bool:
+    return bool(
+        user and user.role in (UserRole.FOUNDER.value, UserRole.SUPER_ADMIN.value, UserRole.ACCOUNTANT.value)
+    )
+
+
+def _format_duration_compact(seconds: int) -> str:
+    hours = max(0, int(seconds)) // 3600
+    mins = (max(0, int(seconds)) % 3600) // 60
+    return f"{hours}h {mins}m" if hours > 0 else f"{mins}m"
+
+
+def _sanitize_technical_details(details: Optional[dict], is_staff: bool) -> dict:
+    if not details:
+        return {}
+    if is_staff:
+        return dict(details)
+    return {
+        k: v
+        for k, v in details.items()
+        if k not in _INTERNAL_TECH_KEYS
+        and not any(tok in k.lower() for tok in ("rate_", "cost", "discount", "suggested_price", "estimated_price"))
+    }
+
+
+def _is_unquoted_3d_quotation(quote: Quotation) -> bool:
+    if quote.final_amount_lkr is not None:
+        return False
+    tech = quote.technical_details or {}
+    if tech.get("is_3d_print_request") or tech.get("is_pcb_request"):
+        return True
+    if any(getattr(it, "slicing_job_id", None) for it in (quote.items or [])):
+        return True
+    if quote.status == QuotationStatus.PENDING_REVIEW.value and (
+        Decimal(str(quote.total_amount_lkr or 0)) <= Decimal("0.00")
+    ):
+        return True
+    return False
+
+
+def _is_unquoted_3d_order(order: Order) -> bool:
+    if order.final_amount_lkr is not None:
+        return False
+    if order.order_type in ("3D_PRINTING", "PCB_PRINTING") and order.invoice_id is None:
+        if order.status == "PENDING_REVIEW" or Decimal(str(order.total_amount_lkr or 0)) <= Decimal("0.00"):
+            return True
+    return False
+
+
+def _serialize_invoice(inv: Invoice, is_staff: bool) -> dict:
+    data = InvoiceResponse.model_validate(inv).model_dump(mode="json")
+    if not is_staff:
+        data.pop("discount_lkr", None)
+        data.pop("subtotal_lkr", None)
+    return data
+
+
+def _serialize_quotation(quote: Quotation, is_staff: bool) -> dict:
+    data = QuotationResponse.model_validate(quote).model_dump(mode="json")
+    if is_staff:
+        return data
+
+    data["technical_details"] = _sanitize_technical_details(data.get("technical_details"), is_staff=False)
+    # Never expose internal discounts, subtotals, rates, or revision history to customers
+    data.pop("discount_lkr", None)
+    data.pop("subtotal_lkr", None)
+    data.pop("price_revisions", None)
+    data.pop("estimated_amount_lkr", None)
+
+    if data.get("invoice"):
+        data["invoice"].pop("discount_lkr", None)
+        data["invoice"].pop("subtotal_lkr", None)
+
+    if _is_unquoted_3d_quotation(quote):
+        data.pop("total_amount_lkr", None)
+        data.pop("final_amount_lkr", None)
+        data.pop("price_revision_notes", None)
+        for it in data.get("items", []):
+            it.pop("unit_price_lkr", None)
+            it.pop("total_price_lkr", None)
+    else:
+        # After founder sends final price, customer sees only that final price (no internal unit rates/discounts)
+        if quote.final_amount_lkr is not None:
+            data["total_amount_lkr"] = str(Decimal(str(quote.final_amount_lkr)).quantize(Decimal("0.01")))
+        for it in data.get("items", []):
+            it.pop("unit_price_lkr", None)
+            it.pop("total_price_lkr", None)
+    return data
+
+
+def _serialize_order(order: Order, is_staff: bool) -> dict:
+    data = OrderResponse.model_validate(order).model_dump(mode="json")
+    if is_staff:
+        return data
+
+    data["technical_details"] = _sanitize_technical_details(data.get("technical_details"), is_staff=False)
+    data.pop("estimated_amount_lkr", None)
+    data.pop("price_revisions", None)
+    if data.get("invoice"):
+        data["invoice"].pop("discount_lkr", None)
+        data["invoice"].pop("subtotal_lkr", None)
+
+    if _is_unquoted_3d_order(order):
+        data.pop("total_amount_lkr", None)
+        data.pop("final_amount_lkr", None)
+        data.pop("paid_amount_lkr", None)
+        for it in data.get("items", []):
+            it.pop("unit_price_lkr", None)
+            it.pop("total_price_lkr", None)
+    else:
+        for it in data.get("items", []):
+            it.pop("unit_price_lkr", None)
+            it.pop("total_price_lkr", None)
+    return data
+
 
 async def get_next_quotation_number(db: AsyncSession) -> str:
     year = datetime.now(timezone.utc).year
@@ -79,13 +210,18 @@ async def get_next_invoice_number(db: AsyncSession) -> str:
     return f"{prefix}{count + 1:04d}"
 
 
-@router.post("/quotations/from-slice", response_model=QuotationResponse, status_code=status.HTTP_201_CREATED)
+@router.post("/quotations/from-slice", status_code=status.HTTP_201_CREATED)
 async def create_quotation_from_slice(
     payload: CreateQuoteFromSliceRequest,
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[Optional[User], Depends(get_optional_user)] = None,
 ):
-    """Create an initial estimated VisionCraft quotation directly from an FDM Slicing Job. Available to guests and registered customers."""
+    """Create a 3D printing quote request from an FDM Slicing Job.
+
+    Guests & customers submit an unpriced quote request (PENDING_REVIEW, no price fields returned).
+    Internal suggested price from grams is stored inside technical_details for founders only.
+    """
+    is_staff = _is_staff_user(current_user)
     if not payload.customer_name or not payload.customer_name.strip():
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Customer name is required.")
     if not payload.customer_email and not payload.customer_phone:
@@ -105,13 +241,16 @@ async def create_quotation_from_slice(
     now = datetime.now(timezone.utc)
     valid_until = now + timedelta(days=14)
 
-    unit_price = Decimal(str(job.calculated_price_lkr))
-    total_price = (unit_price * Decimal(str(payload.quantity))).quantize(Decimal("0.01"))
+    suggested_unit_price = Decimal(str(job.calculated_price_lkr)).quantize(Decimal("0.01"))
+    suggested_total = (suggested_unit_price * Decimal(str(payload.quantity))).quantize(Decimal("0.01"))
     hours = (Decimal(str(job.estimated_duration_seconds)) / Decimal("3600.0")).quantize(Decimal("0.01"))
+    duration_formatted = _format_duration_compact(job.estimated_duration_seconds)
 
     item_title = payload.custom_title or f"3D Print: {job.cad_model.original_filename if job.cad_model else 'Model.stl'}"
 
     tech_details = {
+        "is_3d_print_request": True,
+        "cad_model_id": job.cad_model_id,
         "cad_filename": job.cad_model.original_filename if job.cad_model else "Model.stl",
         "dimensions_x_mm": str(job.cad_model.bounding_box_x_mm) if job.cad_model else "0",
         "dimensions_y_mm": str(job.cad_model.bounding_box_y_mm) if job.cad_model else "0",
@@ -120,11 +259,15 @@ async def create_quotation_from_slice(
         "material": job.material_type,
         "layer_height_mm": str(job.layer_height_mm),
         "infill_percentage": job.infill_percentage,
+        "quantity": payload.quantity,
         "filament_grams": str(job.filament_used_grams),
         "estimated_duration_seconds": job.estimated_duration_seconds,
+        "estimated_duration_formatted": duration_formatted,
         "estimated_hours": str(hours),
+        # Internal pricing fields (stripped from all customer/public API responses)
         "rate_per_gram_lkr": str(job.rate_per_gram_lkr),
-        "estimated_price_lkr": str(total_price),
+        "suggested_unit_price_lkr": str(suggested_unit_price),
+        "suggested_price_lkr": str(suggested_total),
     }
 
     quotation = Quotation(
@@ -133,18 +276,18 @@ async def create_quotation_from_slice(
         customer_name=payload.customer_name.strip(),
         customer_phone=payload.customer_phone,
         customer_email=payload.customer_email,
-        status=QuotationStatus.DRAFT.value,
-        subtotal_lkr=total_price,
+        status=QuotationStatus.PENDING_REVIEW.value,
+        subtotal_lkr=Decimal("0.00"),
         discount_lkr=Decimal("0.00"),
-        total_amount_lkr=total_price,
-        estimated_amount_lkr=total_price,
+        total_amount_lkr=Decimal("0.00"),
+        estimated_amount_lkr=Decimal("0.00"),
         final_amount_lkr=None,
         price_revisions=[],
         technical_details=tech_details,
-        estimate_notice="Notice: This quotation is an initial estimate. The final price may change after engineering review of 3D geometry, toolpaths, or production requirements.",
+        estimate_notice="Your 3D printing quote request has been received. Our team will review your model and send you the final price.",
         valid_until=valid_until,
         notes=payload.notes,
-        created_by_partner=payload.created_by_partner or (current_user.full_name if current_user else "Guest Checkout"),
+        created_by_partner=payload.created_by_partner or (current_user.full_name if current_user else "Website Quote Request"),
         created_at=now,
     )
     db.add(quotation)
@@ -161,23 +304,28 @@ async def create_quotation_from_slice(
         filament_grams=Decimal(str(job.filament_used_grams)),
         estimated_hours=hours,
         quantity=payload.quantity,
-        unit_price_lkr=unit_price,
-        total_price_lkr=total_price,
+        unit_price_lkr=Decimal("0.00"),
+        total_price_lkr=Decimal("0.00"),
     )
     db.add(item)
     await db.commit()
     await db.refresh(quotation)
 
-    return quotation
+    return _serialize_quotation(quotation, is_staff=is_staff)
 
 
-@router.post("/orders/from-slice", response_model=OrderResponse, status_code=status.HTTP_201_CREATED)
+@router.post("/orders/from-slice", status_code=status.HTTP_201_CREATED)
 async def create_order_from_slice(
     payload: CreateOrderFromSliceRequest,
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[Optional[User], Depends(get_optional_user)] = None,
 ):
-    """Add a sliced 3D model directly to an active production Order. Available to guests and registered customers."""
+    """Create a 3D print order from a slicing job.
+
+    For guests and customers, the request starts unpriced (PENDING_REVIEW, 0.00 total, cannot accept payment
+    until a founder sets the final price) and no price fields are returned in the response.
+    """
+    is_staff = _is_staff_user(current_user)
     if not payload.customer_name or not payload.customer_name.strip():
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Customer name is required.")
     if not payload.customer_email and not payload.customer_phone:
@@ -196,13 +344,16 @@ async def create_order_from_slice(
     order_number = await get_next_order_number(db)
     now = datetime.now(timezone.utc)
 
-    unit_price = Decimal(str(job.calculated_price_lkr))
-    total_price = (unit_price * Decimal(str(payload.quantity))).quantize(Decimal("0.01"))
+    suggested_unit_price = Decimal(str(job.calculated_price_lkr)).quantize(Decimal("0.01"))
+    suggested_total = (suggested_unit_price * Decimal(str(payload.quantity))).quantize(Decimal("0.01"))
     hours = (Decimal(str(job.estimated_duration_seconds)) / Decimal("3600.0")).quantize(Decimal("0.01"))
+    duration_formatted = _format_duration_compact(job.estimated_duration_seconds)
 
     item_title = payload.custom_title or f"3D Print: {job.cad_model.original_filename if job.cad_model else 'Model.stl'}"
 
     tech_details = {
+        "is_3d_print_request": True,
+        "cad_model_id": job.cad_model_id,
         "cad_filename": job.cad_model.original_filename if job.cad_model else "Model.stl",
         "dimensions_x_mm": str(job.cad_model.bounding_box_x_mm) if job.cad_model else "0",
         "dimensions_y_mm": str(job.cad_model.bounding_box_y_mm) if job.cad_model else "0",
@@ -211,14 +362,21 @@ async def create_order_from_slice(
         "material": job.material_type,
         "layer_height_mm": str(job.layer_height_mm),
         "infill_percentage": job.infill_percentage,
+        "quantity": payload.quantity,
         "filament_grams": str(job.filament_used_grams),
         "estimated_duration_seconds": job.estimated_duration_seconds,
+        "estimated_duration_formatted": duration_formatted,
         "estimated_hours": str(hours),
+        # Internal pricing fields (founders only)
         "rate_per_gram_lkr": str(job.rate_per_gram_lkr),
-        "estimated_price_lkr": str(total_price),
+        "suggested_unit_price_lkr": str(suggested_unit_price),
+        "suggested_price_lkr": str(suggested_total),
     }
 
-    # Submitting an order creates an unpaid production order, NOT an assumed final bill
+    unit_price_saved = suggested_unit_price if is_staff else Decimal("0.00")
+    total_saved = suggested_total if is_staff else Decimal("0.00")
+    initial_status = OrderStatus.QUEUED.value if is_staff else "PENDING_REVIEW"
+
     order = Order(
         id=str(uuid.uuid4()),
         order_number=order_number,
@@ -226,14 +384,14 @@ async def create_order_from_slice(
         customer_name=payload.customer_name.strip(),
         customer_phone=payload.customer_phone,
         customer_email=payload.customer_email,
-        status=OrderStatus.QUEUED.value,
+        status=initial_status,
         payment_status=PaymentStatus.UNPAID.value,
         paid_amount_lkr=Decimal("0.00"),
         payment_method=None,
         payment_collected_by=None,
         paid_at=None,
-        estimated_amount_lkr=total_price,
-        total_amount_lkr=total_price,
+        estimated_amount_lkr=total_saved,
+        total_amount_lkr=total_saved,
         final_amount_lkr=None,
         price_revisions=[],
         technical_details=tech_details,
@@ -255,20 +413,17 @@ async def create_order_from_slice(
         filament_grams=Decimal(str(job.filament_used_grams)),
         estimated_hours=hours,
         quantity=payload.quantity,
-        unit_price_lkr=unit_price,
-        total_price_lkr=total_price,
+        unit_price_lkr=unit_price_saved,
+        total_price_lkr=total_saved,
     )
     db.add(item)
     await db.commit()
     await db.refresh(order)
 
-    return order
-    await db.refresh(order)
-
-    return order
+    return _serialize_order(order, is_staff=is_staff)
 
 
-@router.get("/my-quotations", response_model=List[QuotationResponse])
+@router.get("/my-quotations")
 async def list_my_quotations(
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(get_current_user)],
@@ -281,11 +436,12 @@ async def list_my_quotations(
         .order_by(desc(Quotation.created_at))
     )
     result = await db.execute(query)
-    return result.scalars().all()
+    is_staff = _is_staff_user(current_user)
+    return [_serialize_quotation(q, is_staff=is_staff) for q in result.scalars().all()]
 
 
-@router.get("/my-orders", response_model=List[OrderResponse])
-@router.get("/orders/my-orders", response_model=List[OrderResponse])
+@router.get("/my-orders")
+@router.get("/orders/my-orders")
 async def list_my_orders(
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(get_current_user)],
@@ -293,15 +449,16 @@ async def list_my_orders(
     """Retrieve all production orders associated with the currently authenticated customer."""
     query = (
         select(Order)
-        .options(selectinload(Order.items))
+        .options(selectinload(Order.items), selectinload(Order.invoice))
         .where(Order.customer_email == current_user.email)
         .order_by(desc(Order.created_at))
     )
     result = await db.execute(query)
-    return result.scalars().all()
+    is_staff = _is_staff_user(current_user)
+    return [_serialize_order(o, is_staff=is_staff) for o in result.scalars().all()]
 
 
-@router.post("/customer-request", response_model=QuotationResponse, status_code=status.HTTP_201_CREATED)
+@router.post("/customer-request", status_code=status.HTTP_201_CREATED)
 async def submit_customer_request(
     payload: CreateCustomerInquiryRequest,
     db: Annotated[AsyncSession, Depends(get_db)],
@@ -366,10 +523,10 @@ async def submit_customer_request(
     db.add(item)
     await db.commit()
     await db.refresh(quotation)
-    return quotation
+    return _serialize_quotation(quotation, is_staff=_is_staff_user(current_user))
 
 
-@router.get("/quotations", response_model=List[QuotationResponse])
+@router.get("/quotations")
 async def list_quotations(
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(get_current_user)],
@@ -385,10 +542,11 @@ async def list_quotations(
 
     query = query.order_by(desc(Quotation.created_at)).limit(limit)
     result = await db.execute(query)
-    return result.scalars().all()
+    is_staff = _is_staff_user(current_user)
+    return [_serialize_quotation(q, is_staff=is_staff) for q in result.scalars().all()]
 
 
-@router.get("/quotations/{quotation_id}", response_model=QuotationResponse)
+@router.get("/quotations/{quotation_id}")
 async def get_quotation_by_id(
     quotation_id: str,
     db: Annotated[AsyncSession, Depends(get_db)],
@@ -412,10 +570,10 @@ async def get_quotation_by_id(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Access forbidden: you do not have permission to view this quotation.",
         )
-    return quote
+    return _serialize_quotation(quote, is_staff=_is_staff_user(current_user))
 
 
-@router.post("/quotations/{quotation_id}/accept-estimate", response_model=QuotationResponse)
+@router.post("/quotations/{quotation_id}/accept-estimate")
 async def accept_estimated_quotation(
     quotation_id: str,
     db: Annotated[AsyncSession, Depends(get_db)],
@@ -438,7 +596,7 @@ async def accept_estimated_quotation(
     quote.status = QuotationStatus.ESTIMATE_ACCEPTED.value
     await db.commit()
     await db.refresh(quote)
-    return quote
+    return _serialize_quotation(quote, is_staff=_is_staff_user(current_user))
 
 
 @router.patch("/quotations/{quotation_id}/revise-price", response_model=QuotationResponse)
@@ -480,8 +638,12 @@ async def revise_quotation_price(
     quote.total_amount_lkr = payload.final_amount_lkr
     quote.price_revision_notes = payload.price_revision_notes
 
-    # If revised price differs from estimate, customer must approve; otherwise confirmed
-    if quote.estimated_amount_lkr > 0 and quote.final_amount_lkr != quote.estimated_amount_lkr:
+    # New unpriced quote request or revised price differing from estimate goes to customer for approval
+    if quote.status == QuotationStatus.PENDING_REVIEW.value or (
+        quote.estimated_amount_lkr > 0 and quote.final_amount_lkr != quote.estimated_amount_lkr
+    ):
+        quote.status = QuotationStatus.PRICE_REVISED.value
+    elif quote.estimated_amount_lkr == 0:
         quote.status = QuotationStatus.PRICE_REVISED.value
     else:
         quote.status = QuotationStatus.CONFIRMED.value
@@ -491,7 +653,7 @@ async def revise_quotation_price(
     return quote
 
 
-@router.post("/quotations/{quotation_id}/customer-confirm-revision", response_model=QuotationResponse)
+@router.post("/quotations/{quotation_id}/customer-confirm-revision")
 async def customer_confirm_revised_price(
     quotation_id: str,
     payload: ConfirmPriceRequest,
@@ -518,10 +680,10 @@ async def customer_confirm_revised_price(
 
     await db.commit()
     await db.refresh(quote)
-    return quote
+    return _serialize_quotation(quote, is_staff=_is_staff_user(current_user))
 
 
-@router.post("/quotations/{quotation_id}/customer-reject-revision", response_model=QuotationResponse)
+@router.post("/quotations/{quotation_id}/customer-reject-revision")
 async def customer_reject_revised_price(
     quotation_id: str,
     payload: ConfirmPriceRequest,
@@ -548,7 +710,7 @@ async def customer_reject_revised_price(
 
     await db.commit()
     await db.refresh(quote)
-    return quote
+    return _serialize_quotation(quote, is_staff=_is_staff_user(current_user))
 
 
 @router.post("/quotations/{quotation_id}/generate-invoice", response_model=InvoiceResponse, status_code=status.HTTP_201_CREATED)
@@ -576,17 +738,15 @@ async def generate_final_invoice(
             detail="An invoice has already been issued for this quotation.",
         )
 
-    # Require price confirmation if revised
-    if quote.status == QuotationStatus.PRICE_REVISED.value:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Cannot issue official invoice: revised price is pending customer approval.",
-        )
-
     now = datetime.now(timezone.utc)
     due_date = now + timedelta(days=payload.due_days)
     invoice_number = await get_next_invoice_number(db)
     final_amount = quote.final_amount_lkr or quote.total_amount_lkr
+    if not final_amount or final_amount <= Decimal("0.00"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cannot issue an official invoice before a final price has been set.",
+        )
 
     invoice = Invoice(
         id=str(uuid.uuid4()),
@@ -628,28 +788,29 @@ async def list_invoices(
     return res.scalars().all()
 
 
-@router.get("/my-invoices", response_model=List[InvoiceResponse])
+@router.get("/my-invoices")
 async def list_my_invoices(
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(get_current_user)],
 ):
-    """Customer retrieves all official invoices issued to them."""
+    """Customer retrieves all official invoices issued to them (internal discounts hidden)."""
     query = (
         select(Invoice)
         .where(Invoice.customer_email == current_user.email)
         .order_by(desc(Invoice.created_at))
     )
     res = await db.execute(query)
-    return res.scalars().all()
+    is_staff = _is_staff_user(current_user)
+    return [_serialize_invoice(inv, is_staff=is_staff) for inv in res.scalars().all()]
 
 
-@router.get("/invoices/{invoice_id}", response_model=InvoiceResponse)
+@router.get("/invoices/{invoice_id}")
 async def get_invoice_by_id(
     invoice_id: str,
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(get_current_user)],
 ):
-    """Get single official invoice by ID."""
+    """Get single official invoice by ID (internal discounts hidden from customers)."""
     query = select(Invoice).where(Invoice.id == invoice_id)
     res = await db.execute(query)
     inv = res.scalar_one_or_none()
@@ -659,10 +820,10 @@ async def get_invoice_by_id(
     if current_user.role == UserRole.CUSTOMER.value and inv.customer_email != current_user.email:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
 
-    return inv
+    return _serialize_invoice(inv, is_staff=_is_staff_user(current_user))
 
 
-@router.get("/orders", response_model=List[OrderResponse])
+@router.get("/orders")
 async def list_orders(
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(get_current_user)],
@@ -678,10 +839,11 @@ async def list_orders(
 
     query = query.order_by(desc(Order.created_at)).limit(limit)
     result = await db.execute(query)
-    return result.scalars().all()
+    is_staff = _is_staff_user(current_user)
+    return [_serialize_order(o, is_staff=is_staff) for o in result.scalars().all()]
 
 
-@router.get("/orders/{order_id}", response_model=OrderResponse)
+@router.get("/orders/{order_id}")
 async def get_order_by_id(
     order_id: str,
     db: Annotated[AsyncSession, Depends(get_db)],
@@ -701,7 +863,7 @@ async def get_order_by_id(
     if current_user.role == UserRole.CUSTOMER.value and order.customer_email != current_user.email:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
 
-    return order
+    return _serialize_order(order, is_staff=_is_staff_user(current_user))
 
 
 @router.patch("/orders/{order_id}/revise-price", response_model=OrderResponse)
@@ -742,7 +904,9 @@ async def revise_order_price(
     order.total_amount_lkr = payload.final_amount_lkr
     order.price_revision_notes = payload.price_revision_notes
 
-    if order.estimated_amount_lkr > 0 and order.final_amount_lkr != order.estimated_amount_lkr:
+    if order.status == "PENDING_REVIEW" or (
+        order.estimated_amount_lkr > 0 and order.final_amount_lkr != order.estimated_amount_lkr
+    ) or order.estimated_amount_lkr == 0:
         order.status = "PRICE_REVISED"
     else:
         order.status = OrderStatus.QUEUED.value
@@ -752,7 +916,7 @@ async def revise_order_price(
     return order
 
 
-@router.post("/orders/{order_id}/customer-confirm-revision", response_model=OrderResponse)
+@router.post("/orders/{order_id}/customer-confirm-revision")
 async def customer_confirm_order_revision(
     order_id: str,
     payload: ConfirmPriceRequest,
@@ -779,10 +943,10 @@ async def customer_confirm_order_revision(
 
     await db.commit()
     await db.refresh(order)
-    return order
+    return _serialize_order(order, is_staff=_is_staff_user(current_user))
 
 
-@router.post("/orders/{order_id}/customer-reject-revision", response_model=OrderResponse)
+@router.post("/orders/{order_id}/customer-reject-revision")
 async def customer_reject_order_revision(
     order_id: str,
     payload: ConfirmPriceRequest,
@@ -809,7 +973,7 @@ async def customer_reject_order_revision(
 
     await db.commit()
     await db.refresh(order)
-    return order
+    return _serialize_order(order, is_staff=_is_staff_user(current_user))
 
 
 @router.post("/orders/{order_id}/generate-invoice", response_model=InvoiceResponse, status_code=status.HTTP_201_CREATED)
@@ -833,13 +997,15 @@ async def generate_order_invoice(
     if order.invoice or order.invoice_id:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="An invoice has already been issued for this order.")
 
-    if order.status == "PRICE_REVISED":
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot issue official invoice: revised price is pending customer approval.")
-
     now = datetime.now(timezone.utc)
     due_date = now + timedelta(days=payload.due_days)
     invoice_number = await get_next_invoice_number(db)
     final_amount = order.final_amount_lkr or order.total_amount_lkr
+    if not final_amount or final_amount <= Decimal("0.00"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cannot issue an official invoice before a final price has been set.",
+        )
 
     invoice = Invoice(
         id=str(uuid.uuid4()),
@@ -942,7 +1108,7 @@ async def _recompute_order_and_invoice_payment_state(db: AsyncSession, order: Or
     total_paid = sum((r.amount for r in receipts), Decimal("0.00")).quantize(Decimal("0.01"))
     order.paid_amount_lkr = total_paid
 
-    if total_paid <= Decimal("0.00"):
+    if total_paid <= Decimal("0.00") or order.total_amount_lkr <= Decimal("0.00"):
         order.payment_status = PaymentStatus.UNPAID.value
         order.payment_collected_by = None
         order.payment_method = None
@@ -1103,6 +1269,12 @@ async def record_order_payment(
     order = (await db.execute(order_stmt)).scalar_one_or_none()
     if not order:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Order not found.")
+
+    if order.total_amount_lkr <= Decimal("0.00"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cannot record payment for a request with no final price set.",
+        )
 
     # Derive live paid total from non-voided receipts under lock
     already_paid = (

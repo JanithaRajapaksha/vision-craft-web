@@ -7,6 +7,7 @@ import Image from "next/image";
 import { Sidebar } from "@/components/layout/sidebar";
 import { Header } from "@/components/layout/header";
 import { formatLKR } from "@/lib/utils";
+import { buildWhatsAppUrl } from "@/lib/whatsapp";
 import { getStoredUser, getStoredToken, isFounder, AuthUser } from "@/lib/auth";
 import {
   ShoppingBag,
@@ -81,6 +82,8 @@ interface QuotationItem {
   id: string;
   title: string;
   material: string;
+  filament_grams?: string;
+  estimated_hours?: string;
   quantity: number;
   unit_price_lkr: string;
   total_price_lkr: string;
@@ -116,6 +119,7 @@ interface Quotation {
   estimated_amount_lkr: string;
   final_amount_lkr?: string;
   price_revision_notes?: string;
+  technical_details?: any;
   estimate_notice: string;
   valid_until: string;
   notes?: string;
@@ -465,7 +469,10 @@ export default function OrdersPage() {
         },
         body: JSON.stringify({ due_days: 14 }),
       });
-      if (!res.ok) throw new Error("Failed to generate official invoice.");
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.detail || "Failed to generate official invoice.");
+      }
       const inv: Invoice = await res.json();
       setInvoices((prev) => [inv, ...prev]);
       await fetchAllData();
@@ -709,7 +716,7 @@ export default function OrdersPage() {
                                   }`}>
                                     {order.payment_status}
                                   </span>
-                                  {order.payment_status !== "PAID" && (
+                                  {order.payment_status !== "PAID" && total > 0 && (
                                     <button
                                       type="button"
                                       onClick={() => openPaymentModal(order, balance)}
@@ -717,6 +724,11 @@ export default function OrdersPage() {
                                     >
                                       Record Payment
                                     </button>
+                                  )}
+                                  {total <= 0 && (
+                                    <span className="text-[10px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded">
+                                      Set final price first
+                                    </span>
                                   )}
                                 </div>
 
@@ -848,8 +860,8 @@ export default function OrdersPage() {
                     <th className="py-3 px-4">Quote #</th>
                     <th className="py-3 px-4">Customer</th>
                     <th className="py-3 px-4">Items Requested</th>
-                    <th className="py-3 px-4 text-right">Estimated (LKR)</th>
-                    <th className="py-3 px-4 text-right">Final Agreed (LKR)</th>
+                    <th className="py-3 px-4 text-right">Suggested (Internal)</th>
+                    <th className="py-3 px-4 text-right">Final Price (LKR)</th>
                     <th className="py-3 px-4 text-center">Status</th>
                     <th className="py-3 px-4 text-right">Actions</th>
                   </tr>
@@ -865,15 +877,23 @@ export default function OrdersPage() {
                         <span className="text-[10px] text-slate-400 block">{quote.customer_email || quote.customer_phone || ""}</span>
                       </td>
                       <td className="py-3 px-4">
-                        <span className="font-medium text-slate-800 block truncate max-w-[200px]">
-                          {quote.items[0]?.title}
+                        <span className="font-medium text-slate-800 block truncate max-w-[220px]">
+                          {quote.technical_details?.cad_filename || quote.items[0]?.title}
                         </span>
-                        <span className="text-[10px] text-slate-500">
-                          Qty: {quote.items[0]?.quantity} pcs
+                        <span className="text-[10px] text-slate-500 block">
+                          {quote.items[0]?.material || quote.technical_details?.material} · Qty {quote.items[0]?.quantity || 1}
+                          {(quote.technical_details?.filament_grams || quote.items[0]?.filament_grams) &&
+                            ` · ${quote.technical_details?.filament_grams || quote.items[0]?.filament_grams} g`}
+                          {quote.technical_details?.estimated_duration_formatted &&
+                            ` · ${quote.technical_details.estimated_duration_formatted}`}
                         </span>
                       </td>
-                      <td className="py-3 px-4 text-right font-mono text-slate-600">
-                        {formatLKR(quote.estimated_amount_lkr || quote.total_amount_lkr)}
+                      <td className="py-3 px-4 text-right font-mono text-amber-800">
+                        {quote.technical_details?.suggested_price_lkr
+                          ? formatLKR(quote.technical_details.suggested_price_lkr)
+                          : parseFloat(quote.estimated_amount_lkr || "0") > 0
+                          ? formatLKR(quote.estimated_amount_lkr)
+                          : "—"}
                       </td>
                       <td className="py-3 px-4 text-right font-mono font-bold text-slate-900">
                         {quote.final_amount_lkr ? formatLKR(quote.final_amount_lkr) : "—"}
@@ -898,25 +918,21 @@ export default function OrdersPage() {
                             type="button"
                             onClick={() => {
                               setRevisionQuote(quote);
-                              setRevisedAmount(quote.final_amount_lkr || quote.estimated_amount_lkr || quote.total_amount_lkr);
+                              setRevisedAmount(
+                                quote.final_amount_lkr ||
+                                  quote.technical_details?.suggested_price_lkr ||
+                                  (parseFloat(quote.estimated_amount_lkr || "0") > 0 ? quote.estimated_amount_lkr : "")
+                              );
                               setRevisionNotes(quote.price_revision_notes || "");
                             }}
                             className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded font-semibold text-[11px] cursor-pointer"
                           >
-                            Revise Price
+                            {quote.final_amount_lkr ? "Revise Price" : "Set Final Price"}
                           </button>
                         )}
 
                         {/* Issue Final Invoice */}
-                        {quote.status !== "INVOICED" ? (
-                          <button
-                            type="button"
-                            onClick={() => handleGenerateInvoice(quote.id)}
-                            className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded font-bold text-[11px] cursor-pointer shadow-xs"
-                          >
-                            Issue Invoice
-                          </button>
-                        ) : quote.invoice ? (
+                        {quote.status === "INVOICED" && quote.invoice ? (
                           <button
                             type="button"
                             onClick={() => setViewInvoice(quote.invoice!)}
@@ -924,7 +940,22 @@ export default function OrdersPage() {
                           >
                             View {quote.invoice.invoice_number}
                           </button>
-                        ) : null}
+                        ) : !quote.final_amount_lkr && parseFloat(quote.total_amount_lkr || "0") <= 0 ? (
+                          <span
+                            className="inline-block px-2 py-1 bg-slate-100 text-slate-500 border border-slate-200 rounded font-semibold text-[10px]"
+                            title="Set the final price before issuing an invoice."
+                          >
+                            Set price first
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => handleGenerateInvoice(quote.id)}
+                            className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded font-bold text-[11px] cursor-pointer shadow-xs"
+                          >
+                            Issue Invoice
+                          </button>
+                        )}
                       </td>
                     </tr>
                   ))}
@@ -1011,6 +1042,46 @@ export default function OrdersPage() {
             </div>
 
             <form onSubmit={handleRevisePriceSubmit} className="p-5 space-y-4 text-xs">
+              {/* Founders-only request details & suggested price from grams */}
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-1.5 text-[11px]">
+                <div className="flex justify-between">
+                  <span className="text-slate-500">File</span>
+                  <strong className="text-slate-900 truncate max-w-[240px]">
+                    {revisionQuote.technical_details?.cad_filename || revisionQuote.items[0]?.title}
+                  </strong>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Material / Quantity</span>
+                  <strong className="text-slate-900">
+                    {revisionQuote.technical_details?.material || revisionQuote.items[0]?.material} · {revisionQuote.items[0]?.quantity || 1} pcs
+                  </strong>
+                </div>
+                {(revisionQuote.technical_details?.filament_grams || revisionQuote.items[0]?.filament_grams) && (
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">Estimated Weight</span>
+                    <strong className="font-mono text-slate-900">
+                      {revisionQuote.technical_details?.filament_grams || revisionQuote.items[0]?.filament_grams} g
+                    </strong>
+                  </div>
+                )}
+                {revisionQuote.technical_details?.estimated_duration_formatted && (
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">Print Time</span>
+                    <strong className="font-mono text-slate-900">
+                      {revisionQuote.technical_details.estimated_duration_formatted}
+                    </strong>
+                  </div>
+                )}
+                {revisionQuote.technical_details?.suggested_price_lkr && (
+                  <div className="flex justify-between pt-1.5 border-t border-slate-200 text-amber-900">
+                    <span className="font-semibold">Suggested Price (founders only)</span>
+                    <strong className="font-mono">
+                      {formatLKR(revisionQuote.technical_details.suggested_price_lkr)}
+                    </strong>
+                  </div>
+                )}
+              </div>
+
               <div>
                 <label className="block text-[11px] font-bold text-slate-700 mb-1">
                   Final Amount (LKR)
@@ -1076,7 +1147,7 @@ export default function OrdersPage() {
                   <div className="flex items-center space-x-2">
                     <div className="w-8 h-8 rounded-lg overflow-hidden bg-slate-900 flex items-center justify-center shrink-0 border border-slate-300">
                       <Image
-                        src="/logo.jpg"
+                        src="/logo-icon.png"
                         alt="VisionCraft"
                         width={32}
                         height={32}
@@ -1153,15 +1224,39 @@ export default function OrdersPage() {
               </div>
             </div>
 
-            <div className="px-6 py-3 bg-slate-50 border-t border-slate-200 flex justify-between items-center shrink-0">
-              <button
-                type="button"
-                onClick={() => window.print()}
-                className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-bold transition flex items-center space-x-1.5 cursor-pointer"
-              >
-                <Printer className="w-3.5 h-3.5" />
-                <span>Print Invoice</span>
-              </button>
+            <div className="px-6 py-3 bg-slate-50 border-t border-slate-200 flex flex-wrap justify-between items-center gap-2 shrink-0">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-bold transition flex items-center space-x-1.5 cursor-pointer"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>Print Invoice</span>
+                </button>
+                <a
+                  href={buildWhatsAppUrl(
+                    [
+                      `*VisionCraft Official Invoice*`,
+                      `Invoice: *${viewInvoice.invoice_number}*`,
+                      `Customer: ${viewInvoice.customer_name}`,
+                      `Total Due: *${formatLKR(viewInvoice.total_amount_lkr)}*`,
+                      `Status: ${viewInvoice.status}`,
+                      `Issue Date: ${new Date(viewInvoice.issue_date).toLocaleDateString()}`,
+                      `Due Date: ${new Date(viewInvoice.due_date).toLocaleDateString()}`,
+                      ``,
+                      `Bank Transfer Reference: ${viewInvoice.invoice_number}`,
+                      `Thank you for choosing VisionCraft!`,
+                    ].join("\n"),
+                    viewInvoice.customer_phone
+                  )}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold transition flex items-center space-x-1.5"
+                >
+                  <span>Send to WhatsApp</span>
+                </a>
+              </div>
               <button
                 type="button"
                 onClick={() => setViewInvoice(null)}
@@ -1434,9 +1529,17 @@ export default function OrdersPage() {
               <div className="border border-slate-200 rounded-xl p-4 space-y-4">
                 <div className="flex justify-between items-center border-b border-slate-100 pb-3">
                   <div>
-                    <span className="text-[10px] text-slate-500 uppercase font-bold tracking-wider block">Estimated Price</span>
+                    <span className="text-[10px] text-slate-500 uppercase font-bold tracking-wider block">
+                      {selectedReviewOrder.technical_details?.suggested_price_lkr
+                        ? "Suggested Price (founders only)"
+                        : "Estimated Price"}
+                    </span>
                     <span className="font-mono font-bold text-slate-600 text-sm">
-                      {formatLKR(selectedReviewOrder.estimated_amount_lkr || selectedReviewOrder.total_amount_lkr)}
+                      {formatLKR(
+                        selectedReviewOrder.technical_details?.suggested_price_lkr ||
+                          selectedReviewOrder.estimated_amount_lkr ||
+                          selectedReviewOrder.total_amount_lkr
+                      )}
                     </span>
                   </div>
 

@@ -74,7 +74,7 @@ interface FounderSettlementRecord {
   amount_lkr: string;
   settlement_date: string;
   description: string;
-  status: "PENDING" | "CONFIRMED" | "REJECTED";
+  status: "PENDING" | "CONFIRMED" | "REJECTED" | "VOIDED";
   recorded_by_name?: string;
   confirmed_by_name?: string;
   confirmed_at?: string;
@@ -284,7 +284,7 @@ export default function AccountsPage() {
       setSettlementDescription("");
       setFeedbackMessage({
         type: "success",
-        text: "Settlement recorded as PENDING. Waiting for the receiving founder to confirm.",
+        text: "Settlement recorded and posted to balances immediately.",
       });
       await fetchData();
     } catch (err: any) {
@@ -294,34 +294,16 @@ export default function AccountsPage() {
     }
   };
 
-  const handleConfirmSettlement = async (settlementId: string) => {
-    try {
-      const token = getStoredToken();
-      const res = await fetch(`/api/v1/founders/settlements/${settlementId}/confirm`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.detail || "Failed to confirm settlement");
-      }
-      setFeedbackMessage({ type: "success", text: "Settlement confirmed." });
-      await fetchData();
-    } catch (err: any) {
-      setFeedbackMessage({ type: "error", text: err.message || "Could not confirm settlement." });
-    }
-  };
-
-  const handleRejectSettlement = async (settlementId: string) => {
-    const reason = prompt("Reason for rejecting this settlement (required):");
+  const handleVoidSettlement = async (settlementId: string) => {
+    const reason = prompt("Reason for voiding this settlement (required):");
     if (reason === null) return;
     if (reason.trim().length < 2) {
-      setFeedbackMessage({ type: "error", text: "A reason (at least 2 characters) is required." });
+      setFeedbackMessage({ type: "error", text: "A reason (at least 2 characters) is required to void a settlement." });
       return;
     }
     try {
       const token = getStoredToken();
-      const res = await fetch(`/api/v1/founders/settlements/${settlementId}/reject`, {
+      const res = await fetch(`/api/v1/founders/settlements/${settlementId}/void`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -331,12 +313,13 @@ export default function AccountsPage() {
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        throw new Error(err.detail || "Failed to reject settlement");
+        throw new Error(err.detail || "Failed to void settlement");
       }
-      setFeedbackMessage({ type: "success", text: "Settlement rejected." });
+      setFeedbackMessage({ type: "success", text: "Settlement voided via reversal event." });
+      setSelectedActivity(null);
       await fetchData();
     } catch (err: any) {
-      setFeedbackMessage({ type: "error", text: err.message || "Could not reject settlement." });
+      setFeedbackMessage({ type: "error", text: err.message || "Could not void settlement." });
     }
   };
 
@@ -432,10 +415,6 @@ export default function AccountsPage() {
       </div>
     );
   }
-
-  const pendingForMe = settlementsHistory.filter(
-    (sh) => sh.status === "PENDING" && sh.to_founder_id === currentFounderId
-  );
 
   const allActivity = mySummary?.activity || [];
   const visibleActivity = allActivity.slice(0, visibleActivityCount);
@@ -630,51 +609,6 @@ export default function AccountsPage() {
               )}
             </div>
           </div>
-
-          {/* Settlements Waiting for My Confirmation */}
-          {pendingForMe.length > 0 && (
-            <div className="bg-amber-50/70 rounded-2xl border border-amber-200 overflow-hidden">
-              <div className="px-4 py-3 border-b border-amber-200/70">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-amber-900">
-                  Waiting for your confirmation ({pendingForMe.length})
-                </h3>
-              </div>
-              <div className="divide-y divide-amber-200/60">
-                {pendingForMe.map((sh) => (
-                  <div
-                    key={sh.id}
-                    className="px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 text-xs"
-                  >
-                    <div className="min-w-0">
-                      <p className="font-semibold text-slate-900">
-                        {sh.from_founder_name} paid you{" "}
-                        <span className="font-mono font-bold">{formatLKR(sh.amount_lkr)}</span>
-                      </p>
-                      <p className="text-[11px] text-slate-600 truncate">
-                        {sh.description} &middot; {new Date(sh.settlement_date).toLocaleDateString()}
-                      </p>
-                    </div>
-                    <div className="flex items-center space-x-2 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => handleConfirmSettlement(sh.id)}
-                        className="px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer"
-                      >
-                        Confirm
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleRejectSettlement(sh.id)}
-                        className="px-3 py-1.5 rounded-lg text-xs font-bold bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 cursor-pointer"
-                      >
-                        Reject
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
 
           {/* Recent Activity with Load More */}
           <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
@@ -939,7 +873,7 @@ export default function AccountsPage() {
               </div>
 
               <div className="p-2.5 bg-slate-50 rounded-lg border border-slate-200 text-[11px] text-slate-600">
-                Starts as <strong>PENDING</strong>. The receiving founder must confirm before balances update.
+                Posts immediately to both founders&apos; balances. Can be voided later with a required reason.
               </div>
 
               <div className="pt-1 flex justify-end space-x-2">
@@ -1071,6 +1005,18 @@ export default function AccountsPage() {
                 </div>
               )}
 
+              {selectedSettlement?.status === "VOIDED" && (
+                <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 space-y-0.5">
+                  <p className="font-bold">Voided</p>
+                  {selectedSettlement.rejected_by_name && (
+                    <p>Voided by: {selectedSettlement.rejected_by_name}</p>
+                  )}
+                  {selectedSettlement.reject_reason && (
+                    <p>Reason: {selectedSettlement.reject_reason}</p>
+                  )}
+                </div>
+              )}
+
               <div className="pt-2 flex items-center justify-between gap-2">
                 {selectedClaim &&
                 !selectedActivity.is_reversal &&
@@ -1091,6 +1037,16 @@ export default function AccountsPage() {
                     className="px-3.5 py-2 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold cursor-pointer"
                   >
                     Void payment
+                  </button>
+                ) : selectedSettlement &&
+                  !selectedActivity.is_reversal &&
+                  selectedSettlement.status === "CONFIRMED" ? (
+                  <button
+                    type="button"
+                    onClick={() => handleVoidSettlement(selectedSettlement.id)}
+                    className="px-3.5 py-2 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold cursor-pointer"
+                  >
+                    Void settlement
                   </button>
                 ) : (
                   <span />

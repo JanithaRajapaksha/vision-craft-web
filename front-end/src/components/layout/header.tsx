@@ -87,7 +87,7 @@ export function Header({ currentPartner }: HeaderProps) {
           <Link href="/" className="flex items-center space-x-2.5 group">
             <div className="w-8 h-8 rounded-lg overflow-hidden bg-slate-800 flex items-center justify-center shrink-0 border border-slate-700 shadow-xs group-hover:scale-105 transition-transform">
               <Image
-                src="/logo.jpg"
+                src="/logo-icon.png"
                 alt="VisionCraft"
                 width={32}
                 height={32}

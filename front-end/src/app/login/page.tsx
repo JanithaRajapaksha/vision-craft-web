@@ -195,7 +195,7 @@ export default function LoginPage() {
           <Link href="/" className="flex items-center space-x-3 group">
             <div className="w-12 h-12 rounded-xl bg-slate-900 border border-slate-700/80 p-1 flex items-center justify-center shadow-lg group-hover:border-blue-500 transition-colors">
               <Image
-                src="/logo.jpg"
+                src="/logo-icon.png"
                 alt="VisionCraft Logo"
                 width={40}
                 height={40}
