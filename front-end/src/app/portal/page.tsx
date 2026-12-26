@@ -1,11 +1,13 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
 import { getStoredUser, getStoredToken, clearAuthSession, AuthUser, isFounder } from "@/lib/auth";
 import { formatLKR } from "@/lib/utils";
+import { downloadBlob, generateInvoicePdfBlob } from "@/lib/invoice-pdf";
+import { ThemeToggle } from "@/components/theme/theme-toggle";
 import {
   FileText,
   ShoppingBag,
@@ -107,6 +109,8 @@ export default function CustomerPortalPage() {
 
   // Invoice Inspection Modal
   const [selectedInvoice, setSelectedInvoice] = useState<CustomerInvoice | null>(null);
+  const portalInvoiceRef = useRef<HTMLDivElement | null>(null);
+  const [portalPdfBusy, setPortalPdfBusy] = useState(false);
 
   // New Request Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -310,12 +314,13 @@ export default function CustomerPortalPage() {
           </div>
 
           <div className="flex items-center space-x-3">
+            <ThemeToggle variant="dark" />
             {isFounder(user) && (
               <Link
                 href="/admin"
                 className="text-xs font-semibold px-2.5 py-1 bg-amber-500/20 text-amber-300 border border-amber-500/30 rounded-full hover:bg-amber-500/30 transition"
               >
-                Executive Admin &rarr;
+                Accounts &rarr;
               </Link>
             )}
 
@@ -385,7 +390,7 @@ export default function CustomerPortalPage() {
             }`}
           >
             <FileText className="w-4 h-4" />
-            <span>My Quotation Estimates ({quotations.length})</span>
+            <span>Quotes ({quotations.length})</span>
           </button>
 
           <button
@@ -397,7 +402,7 @@ export default function CustomerPortalPage() {
             }`}
           >
             <Receipt className="w-4 h-4" />
-            <span>Official Invoices ({invoices.length})</span>
+            <span>Invoices ({invoices.length})</span>
           </button>
 
           <button
@@ -409,7 +414,7 @@ export default function CustomerPortalPage() {
             }`}
           >
             <ShoppingBag className="w-4 h-4" />
-            <span>Production Orders ({orders.length})</span>
+            <span>Orders ({orders.length})</span>
           </button>
 
           <button
@@ -421,7 +426,7 @@ export default function CustomerPortalPage() {
             }`}
           >
             <User className="w-4 h-4" />
-            <span>Account Profile</span>
+            <span>Profile</span>
           </button>
         </div>
 
@@ -856,9 +861,9 @@ export default function CustomerPortalPage() {
       {/* ========================================================================= */}
       {selectedInvoice && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/70 backdrop-blur-sm p-4 animate-in fade-in">
-          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-2xl overflow-hidden flex flex-col max-h-[90vh]">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-[230mm] overflow-hidden flex flex-col max-h-[92vh]">
             {/* Header Toolbar */}
-            <div className="bg-slate-900 px-6 py-4 text-white flex items-center justify-between shrink-0">
+            <div className="bg-slate-900 px-6 py-4 text-white flex items-center justify-between shrink-0 print:hidden">
               <div className="flex items-center space-x-2">
                 <Receipt className="w-5 h-5 text-emerald-400" />
                 <h3 className="text-sm font-bold">Official Final Invoice: {selectedInvoice.invoice_number}</h3>
@@ -872,113 +877,173 @@ export default function CustomerPortalPage() {
             </div>
 
             {/* Printable Invoice Body */}
-            <div className="p-8 overflow-y-auto space-y-6 text-xs text-slate-800">
-              {/* Company Header */}
-              <div className="flex justify-between items-start pb-6 border-b border-slate-200">
-                <div>
-                  <div className="flex items-center space-x-2">
-                    <div className="w-8 h-8 rounded-lg overflow-hidden bg-slate-900 flex items-center justify-center shrink-0 border border-slate-300">
-                      <Image
-                        src="/logo-icon.png"
-                        alt="VisionCraft"
-                        width={32}
-                        height={32}
-                        className="object-contain"
-                      />
-                    </div>
-                    <span className="text-xl font-black text-slate-900">VisionCraft Solutions</span>
+            <div className="p-4 sm:p-6 overflow-y-auto bg-slate-100">
+              <div
+                ref={portalInvoiceRef}
+                className="invoice-print-sheet w-full max-w-[210mm] min-h-[297mm] mx-auto border-2 border-slate-800 p-8 sm:p-10 text-xs text-slate-900 bg-white shadow-sm flex flex-col justify-between"
+              >
+                <div className="space-y-6">
+                {/* Top Header */}
+                <div className="flex flex-col sm:flex-row justify-between items-start gap-4">
+                  <div className="flex flex-col">
+                    <Image
+                      src="/logo.png"
+                      alt="VisionCraft"
+                      width={175}
+                      height={84}
+                      className="object-contain"
+                    />
                   </div>
-                  <p className="text-slate-500 text-[11px] mt-1">
-                    Precision 3D Printing & CNC PCB Prototyping<br />
-                    Colombo, Sri Lanka • support@visioncraft.lk
-                  </p>
+
+                  <div className="sm:text-right space-y-1">
+                    <h2 className="text-2xl sm:text-3xl font-normal tracking-wide text-slate-950">
+                      PRO FORMA INVOICE
+                    </h2>
+                    <p className="text-sm font-medium text-slate-800">
+                      {new Date(selectedInvoice.issue_date).toISOString().slice(0, 10)}
+                    </p>
+                    <p className="text-sm font-semibold text-slate-900">
+                      INVOICE NO: <span className="font-mono">{selectedInvoice.invoice_number}</span>
+                    </p>
+                  </div>
                 </div>
 
-                <div className="text-right">
-                  <span className="text-xs uppercase font-bold text-slate-400 block tracking-wider">TAX INVOICE</span>
-                  <span className="text-lg font-black font-mono text-slate-900 block mt-0.5">
-                    {selectedInvoice.invoice_number}
-                  </span>
-                  <span className="text-[10px] text-slate-500 block mt-1">
-                    Issue Date: {new Date(selectedInvoice.issue_date).toLocaleDateString()}
-                  </span>
-                  <span className="text-[10px] font-bold text-rose-600 block">
-                    Due Date: {new Date(selectedInvoice.due_date).toLocaleDateString()}
-                  </span>
+                {/* Company & Delivery Address */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 pt-1">
+                  <div className="space-y-1 font-bold text-slate-900 leading-relaxed">
+                    <p>Vision Craft,</p>
+                    <p>De mels&apos; Road,</p>
+                    <p>Moratuwa, 10400</p>
+                    <p>(+94) 75 433 9117 / (+94) 75 258 5027</p>
+                    <p>
+                      <a
+                        href="mailto:vcgraphicsofficial@gmail.com"
+                        className="text-blue-600 underline font-semibold"
+                      >
+                        vcgraphicsofficial@gmail.com
+                      </a>
+                    </p>
+                  </div>
+
+                  <div className="space-y-1">
+                    <p className="font-bold uppercase tracking-wide text-slate-900">
+                      DELIVERY ADDRESS
+                    </p>
+                    <p className="font-semibold text-slate-800">{selectedInvoice.customer_name}</p>
+                    {selectedInvoice.customer_phone && (
+                      <p className="text-slate-700">{selectedInvoice.customer_phone}</p>
+                    )}
+                    {selectedInvoice.customer_email && (
+                      <p className="text-slate-700">{selectedInvoice.customer_email}</p>
+                    )}
+                  </div>
                 </div>
-              </div>
 
-              {/* Billed To */}
-              <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 flex justify-between">
-                <div>
-                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Billed To</span>
-                  <strong className="text-sm text-slate-900 block mt-0.5">{selectedInvoice.customer_name}</strong>
-                  {selectedInvoice.customer_email && (
-                    <span className="text-slate-500 block">{selectedInvoice.customer_email}</span>
-                  )}
-                  {selectedInvoice.customer_phone && (
-                    <span className="text-slate-500 block">{selectedInvoice.customer_phone}</span>
-                  )}
+                {/* JOB Bar */}
+                <div className="bg-gradient-to-b from-blue-100 to-blue-200/80 border border-blue-300 px-3 py-1.5 font-bold text-slate-950">
+                  JOB &ndash; {selectedInvoice.invoice_number}
                 </div>
 
-                <div className="text-right">
-                  <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Payment Status</span>
-                  <span className={`inline-block px-2.5 py-1 rounded-md text-xs font-black mt-1 ${
-                    selectedInvoice.status === "PAID"
-                      ? "bg-emerald-100 text-emerald-800 border border-emerald-300"
-                      : "bg-amber-100 text-amber-800 border border-amber-300"
-                  }`}>
-                    {selectedInvoice.status}
-                  </span>
+                {/* Line Items Table */}
+                <div className="border border-blue-300 overflow-hidden">
+                  <table className="w-full text-xs border-collapse">
+                    <thead>
+                      <tr className="border-b border-blue-300 text-slate-950 font-bold">
+                        <th className="py-2 px-3 text-center border-r border-blue-200">DESCRIPTION</th>
+                        <th className="py-2 px-3 text-center border-r border-blue-200 w-24">QUANTITY</th>
+                        <th className="py-2 px-3 text-center border-r border-blue-200 w-36">UNIT PRICE (LKR)</th>
+                        <th className="py-2 px-3 text-center w-32">TOTAL (LKR)</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr className="border-t border-blue-200">
+                        <td className="py-2.5 px-3 border-r border-blue-200 text-slate-800">
+                          Manufacturing &amp; Prototyping Services as per Quote
+                        </td>
+                        <td className="py-2.5 px-3 text-center border-r border-blue-200 font-mono">1</td>
+                        <td className="py-2.5 px-3 text-right border-r border-blue-200 font-mono">
+                          {formatLKR(selectedInvoice.total_amount_lkr)}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono font-semibold">
+                          {formatLKR(selectedInvoice.total_amount_lkr)}
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
                 </div>
-              </div>
 
-              {/* Amount Breakdown */}
-              <div className="border border-slate-200 rounded-xl overflow-hidden">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-100 text-slate-600 uppercase text-[10px] tracking-wider border-b border-slate-200">
-                    <tr>
-                      <th className="py-2.5 px-4 font-bold">Description</th>
-                      <th className="py-2.5 px-4 text-right font-bold">Amount (LKR)</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    <tr>
-                      <td className="py-3 px-4 font-medium text-slate-900">
-                        Manufacturing & Prototyping Services as per Quote
-                      </td>
-                      <td className="py-3 px-4 text-right font-mono font-bold">
-                        {formatLKR(selectedInvoice.total_amount_lkr)}
-                      </td>
-                    </tr>
-                    <tr className="bg-slate-50 font-black text-sm">
-                      <td className="py-3 px-4 text-slate-900">Total Payable Amount</td>
-                      <td className="py-3 px-4 text-right font-mono text-emerald-900">
-                        {formatLKR(selectedInvoice.total_amount_lkr)}
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
+                {/* Totals Box */}
+                <div className="flex justify-end">
+                  <div className="w-full sm:w-[62%] border-2 border-blue-900 px-4 py-3 space-y-2">
+                    <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 text-base font-black text-slate-950">
+                      <span>GRAND TOTAL</span>
+                      <span>:</span>
+                      <span className="text-right font-mono">{formatLKR(selectedInvoice.total_amount_lkr)}</span>
+                    </div>
+                    <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 text-xs pt-1 text-slate-800">
+                      <span>Payment Terms</span>
+                      <span>:</span>
+                      <span className="text-right font-medium">50% In Advanced</span>
+                    </div>
+                  </div>
+                </div>
 
-              {/* Payment Instructions */}
-              <div className="p-3.5 bg-blue-50/70 border border-blue-200 rounded-xl space-y-1 text-[11px] text-blue-900">
-                <strong className="block font-bold">Bank Transfer Payment Instructions:</strong>
-                <p>Account Name: VisionCraft Solutions • Currency: LKR (Sri Lankan Rupees)</p>
-                <p>Please include the invoice reference <strong>{selectedInvoice.invoice_number}</strong> in the transfer remarks.</p>
+                </div>
+
+                {/* Footer pinned to bottom of A4 sheet */}
+                <div className="space-y-8 pt-10">
+                  {/* Thank you */}
+                  <div className="text-center italic font-bold text-slate-600 tracking-wide">
+                    THANK YOU FOR YOUR BUSINESS!
+                  </div>
+
+                  {/* Bank Details Footer */}
+                  <div className="flex justify-end">
+                    <div className="text-[11px] text-slate-600 space-y-1">
+                      <p>Account name &ndash; M. T. N. Karunarathna</p>
+                      <p>Account Number - 8026444440</p>
+                      <p>Currency - LKR</p>
+                      <p>Bank Name &ndash; Commercial Bank</p>
+                      <p>Branch name &ndash; Wadduwa</p>
+                      <p>Branch Code &ndash; 146</p>
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
 
             {/* Footer Buttons */}
-            <div className="px-6 py-3 bg-slate-50 border-t border-slate-200 flex justify-between items-center shrink-0">
-              <button
-                type="button"
-                onClick={() => window.print()}
-                className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-bold transition flex items-center space-x-1.5 cursor-pointer"
-              >
-                <Printer className="w-3.5 h-3.5" />
-                <span>Print Official Invoice</span>
-              </button>
+            <div className="px-6 py-3 bg-slate-50 border-t border-slate-200 flex flex-wrap justify-between items-center gap-2 shrink-0 print:hidden">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-bold transition flex items-center space-x-1.5 cursor-pointer"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>Print Official Invoice</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={portalPdfBusy}
+                  onClick={async () => {
+                    if (!portalInvoiceRef.current) return;
+                    setPortalPdfBusy(true);
+                    try {
+                      const blob = await generateInvoicePdfBlob(portalInvoiceRef.current);
+                      downloadBlob(blob, `${selectedInvoice.invoice_number}.pdf`);
+                    } catch (err: any) {
+                      alert("Could not generate PDF: " + (err?.message || "Unknown error"));
+                    } finally {
+                      setPortalPdfBusy(false);
+                    }
+                  }}
+                  className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-bold transition flex items-center space-x-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>{portalPdfBusy ? "Generating..." : "Download PDF"}</span>
+                </button>
+              </div>
               <button
                 type="button"
                 onClick={() => setSelectedInvoice(null)}

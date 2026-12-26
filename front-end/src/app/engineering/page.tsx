@@ -180,7 +180,7 @@ export default function EngineeringPCBPage() {
     return 15.0;
   };
 
-  // Load User & Benchmark Board on initial mount
+  // Load User & founder milling rate on mount (keep PCB parser idle until user uploads or requests sample)
   useEffect(() => {
     const user = getStoredUser();
     setCurrentUser(user);
@@ -190,11 +190,7 @@ export default function EngineeringPCBPage() {
       if (user.phone) setCustomerPhone(user.phone);
     }
     if (isFounder(user)) {
-      fetchConfiguredRate().then(() => {
-        loadBenchmarkBoard();
-      });
-    } else {
-      loadBenchmarkBoard();
+      fetchConfiguredRate();
     }
   }, []);
 
@@ -416,21 +412,18 @@ export default function EngineeringPCBPage() {
   };
 
   return (
-    <div className="flex h-screen bg-slate-100 overflow-hidden font-sans">
-      <Sidebar onOpenQuickExpense={() => {}} />
+    <div className="flex min-h-screen lg:h-screen bg-slate-100 lg:overflow-hidden font-sans">
+      <Sidebar />
 
-      <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
-        <Header
-          currentPartner={currentPartner}
-          onPartnerChange={setCurrentPartner}
-        />
+      <div className="flex-1 flex flex-col min-w-0 lg:overflow-hidden">
+        <Header currentPartner={currentPartner} />
 
         {/* Main Studio Viewport */}
-        <main className="flex-1 flex flex-col md:flex-row overflow-hidden bg-slate-900">
+        <main className="flex-1 flex flex-col lg:flex-row lg:overflow-hidden bg-slate-900">
           {/* ========================================================================= */}
-          {/* LEFT: 2D Multi-Layer PCB Milling & Toolpath Studio */}
+          {/* LEFT: PCB Layout Preview */}
           {/* ========================================================================= */}
-          <div className="flex-1 flex flex-col relative h-[50vh] md:h-full border-b md:border-b-0 md:border-r border-slate-800 bg-slate-950">
+          <div className="flex-1 flex flex-col relative h-[360px] lg:h-full border-b lg:border-b-0 lg:border-r border-slate-800 bg-slate-950">
             {/* Top Bar with Board Header and Detected Layers */}
             <div className="p-3 bg-slate-900/90 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2 z-10 shrink-0">
               <div className="flex items-center space-x-2">
@@ -440,16 +433,16 @@ export default function EngineeringPCBPage() {
                 <div>
                   <h2 className="text-xs font-bold text-white flex items-center space-x-2">
                     <span className="truncate max-w-[200px]">
-                      {analysis ? analysis.board_name : "PCB Printing Studio"}
+                      {analysis ? analysis.board_name : "PCB Printing"}
                     </span>
                     {analysis && (
                       <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-mono font-normal">
-                        {analysis.layer_count === 1 ? "Single-Sided" : "Double-Sided"}
+                        Single-Sided
                       </span>
                     )}
                   </h2>
                   <p className="text-[10px] text-slate-400">
-                    CNC Copper-Clad Board Milling & Excellon Drill Toolpaths
+                    Single-sided CNC copper-clad board milling
                   </p>
                 </div>
               </div>
@@ -519,15 +512,15 @@ export default function EngineeringPCBPage() {
           </div>
 
           {/* ========================================================================= */}
-          {/* RIGHT: CNC PCB Printing Parameter Drawer */}
+          {/* RIGHT: PCB Upload & Quote Panel */}
           {/* ========================================================================= */}
-          <div className="w-full md:w-[420px] lg:w-[460px] bg-white border-l border-slate-200 flex flex-col h-[50vh] md:h-full overflow-hidden shadow-2xl shrink-0">
+          <div className="w-full lg:w-[420px] bg-white border-t lg:border-t-0 lg:border-l border-slate-200 flex flex-col lg:h-full lg:overflow-hidden shadow-2xl shrink-0">
             {/* Drawer Header */}
             <div className="p-4 border-b border-slate-200 flex items-center justify-between bg-slate-50 shrink-0">
               <div className="flex items-center space-x-2">
                 <Cpu className="w-4 h-4 text-emerald-600" />
                 <h3 className="font-bold text-xs uppercase tracking-wider text-slate-800">
-                  PCB Printing (CNC Milling)
+                  PCB Printing
                 </h3>
               </div>
               <button
@@ -537,16 +530,16 @@ export default function EngineeringPCBPage() {
                 className="flex items-center space-x-1 px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-lg text-[11px] font-bold transition-all cursor-pointer disabled:opacity-50"
               >
                 <Sparkles className="w-3 h-3 text-emerald-600" />
-                <span>Benchmark Board</span>
+                <span>Try Sample Board</span>
               </button>
             </div>
 
             {/* Scrollable Configuration Controls */}
-            <div className="flex-1 overflow-y-auto p-4 space-y-4 text-xs">
+            <div className="flex-1 lg:overflow-y-auto p-4 space-y-4 text-xs">
               {/* 1. File Upload Dropzone */}
               <div>
                 <label className="block text-[11px] font-bold text-slate-700 mb-1.5 uppercase tracking-wider">
-                  Upload Gerber Package (.zip or .gbr)
+                  Upload Gerber Files (.zip or .gbr)
                 </label>
                 <div
                   onClick={() => fileInputRef.current?.click()}
@@ -554,10 +547,10 @@ export default function EngineeringPCBPage() {
                 >
                   <UploadCloud className="w-6 h-6 text-slate-400 group-hover:text-emerald-500 mx-auto mb-1 transition-colors" />
                   <span className="font-bold text-xs text-slate-700 block">
-                    Drop Gerber Archive or Click to Browse
+                    Upload Gerber ZIP or individual files
                   </span>
                   <span className="text-[10px] text-slate-400 block mt-0.5">
-                    Supports RS-274X copper (.gtl/.gbl), outline (.gko/.gm1), and Excellon drill (.drl/.xln)
+                    Copper, board outline &amp; drill files supported
                   </span>
                   <input
                     ref={fileInputRef}
@@ -570,71 +563,47 @@ export default function EngineeringPCBPage() {
                 </div>
               </div>
 
-              {/* 2. CNC PCB Milling Specifications */}
-              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-3">
-                <span className="text-[11px] font-bold text-slate-800 uppercase tracking-wider block">
-                  CNC Milling Specifications
-                </span>
-
-                {/* Substrate Info */}
-                <div className="p-2.5 rounded-lg bg-white border border-slate-200 text-[11px] text-slate-700">
-                  <div className="flex justify-between items-center">
-                    <span className="font-medium text-slate-500">Board Material:</span>
-                    <strong className="text-slate-900">FR4 Standard Copper-Clad (1.6mm)</strong>
-                  </div>
-                  <div className="flex justify-between items-center mt-1">
-                    <span className="font-medium text-slate-500">Process:</span>
-                    <strong className="text-emerald-700">High-Precision CNC Circuit Isolation</strong>
+              {/* 2. Single-Sided Notice (clean, non-repetitive) */}
+              <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center justify-between">
+                <div className="flex items-center space-x-2">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <div>
+                    <span className="font-bold text-emerald-950 text-xs block">
+                      Single-Sided PCBs Only
+                    </span>
+                    <span className="text-[10px] text-emerald-800">
+                      1.6mm FR4 copper-clad CNC milling
+                    </span>
                   </div>
                 </div>
-
-                {/* Single-Sided PCBs Only Banner */}
-                <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl flex items-center justify-between">
-                  <div className="flex items-center space-x-2">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                    <div>
-                      <span className="font-bold text-emerald-950 text-xs block">
-                        Single-Sided PCBs Only
-                      </span>
-                      <span className="text-[10px] text-emerald-800">
-                        CNC isolation milling on 1.6mm copper-clad boards
-                      </span>
-                    </div>
-                  </div>
-                  <span className="text-[10px] bg-emerald-200/80 text-emerald-900 font-bold px-2 py-0.5 rounded-full">
-                    1-Layer CNC
-                  </span>
-                </div>
-
-                {/* Milling Rate Display (Founders Only) */}
-                {isFounder(currentUser) && (
-                  <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl space-y-1.5">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-bold text-amber-900 uppercase tracking-wider">
-                        Internal Milling Rate (founders only):
-                      </span>
-                      <span className="text-sm font-mono font-bold text-amber-950">
-                        {ratePerCm2.toFixed(2)} LKR / cm²
-                      </span>
-                    </div>
-                    <p className="text-[10px] text-amber-800">
-                      Hidden from customers. Minimum suggested job charge: LKR 500.00.
-                    </p>
-                    <div className="pt-1.5 border-t border-amber-200 flex justify-end">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setNewRateInput(ratePerCm2.toFixed(2));
-                          setIsRateModalOpen(true);
-                        }}
-                        className="text-[11px] text-blue-700 hover:text-blue-900 font-bold hover:underline cursor-pointer"
-                      >
-                        Adjust Business Rate
-                      </button>
-                    </div>
-                  </div>
-                )}
               </div>
+
+              {/* Milling Rate Display (Founders Only) */}
+              {isFounder(currentUser) && (
+                <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold text-amber-900">
+                      Internal Milling Rate (founders only)
+                    </span>
+                    <span className="text-sm font-mono font-bold text-amber-950">
+                      {ratePerCm2.toFixed(2)} LKR/cm²
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between pt-1 border-t border-amber-200">
+                    <span className="text-[10px] text-amber-800">Hidden from customers</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNewRateInput(ratePerCm2.toFixed(2));
+                        setIsRateModalOpen(true);
+                      }}
+                      className="text-[11px] text-blue-700 hover:text-blue-900 font-bold hover:underline cursor-pointer"
+                    >
+                      Adjust Rate
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {/* 3. Real-Time Sizing Card (NO customer-facing price/rate/cost) */}
               {analysis && (
@@ -789,13 +758,14 @@ export default function EngineeringPCBPage() {
                   />
                 </div>
 
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <div>
                     <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                      WhatsApp / Phone
+                      WhatsApp / Phone <span className="text-rose-500">*</span>
                     </label>
                     <input
                       type="text"
+                      required
                       placeholder="+94 77 ..."
                       value={customerPhone}
                       onChange={(e) => setCustomerPhone(e.target.value)}
@@ -804,7 +774,7 @@ export default function EngineeringPCBPage() {
                   </div>
                   <div>
                     <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                      Email
+                      Email (Optional)
                     </label>
                     <input
                       type="email"

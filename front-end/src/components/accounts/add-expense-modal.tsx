@@ -29,11 +29,11 @@ interface AddExpenseModalProps {
 
 const EXPENSE_CATEGORIES = [
   { code: "6010", label: "Workshop Rent & Utilities" },
-  { code: "6020", label: "Tools, Consumables & Small Hardware" },
-  { code: "5010", label: "FDM 3D Filaments (COGS)" },
-  { code: "5020", label: "Electronic Components (COGS)" },
-  { code: "5040", label: "Direct Workshop Electricity" },
-  { code: "6040", label: "Office & Logistics" },
+  { code: "6020", label: "Tools & Supplies" },
+  { code: "5010", label: "3D Filaments" },
+  { code: "5020", label: "Electronic Components" },
+  { code: "5040", label: "Workshop Electricity" },
+  { code: "6040", label: "Office & Delivery" },
 ];
 
 function todayLocalISO(): string {
@@ -227,7 +227,7 @@ export function AddExpenseModal({
             >
               {EXPENSE_CATEGORIES.map((cat) => (
                 <option key={cat.code} value={cat.code}>
-                  {cat.code} - {cat.label}
+                  {cat.label}
                 </option>
               ))}
             </select>

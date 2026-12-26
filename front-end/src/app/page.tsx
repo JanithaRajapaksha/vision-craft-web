@@ -63,7 +63,7 @@ export default function HomePage() {
       image: "/images/showcase_pcb.jpg",
       tag: "Hardware Prototyping",
       description:
-        "Precision CNC circuit isolation milling on single and double-sided copper-clad boards with Excellon drill routing for rapid electronics prototyping without waiting weeks for overseas shipping.",
+        "Precision CNC circuit isolation milling on single-sided copper-clad boards with drill routing for rapid electronics prototyping without waiting weeks for overseas shipping.",
       link: "/engineering",
       cta: "PCB Printing Studio",
       bullets: [

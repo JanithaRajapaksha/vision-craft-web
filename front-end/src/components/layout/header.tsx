@@ -5,9 +5,8 @@ import Link from "next/link";
 import Image from "next/image";
 import { usePathname } from "next/navigation";
 import {
-  Bell,
-  Search,
   Activity,
+  Bell,
   Layers,
   Cpu,
   User,
@@ -15,18 +14,60 @@ import {
   LogIn,
   UserPlus,
   Home,
-  CheckCircle2,
   ChevronDown,
-  LayoutDashboard,
-  Shield,
+  Menu,
+  X,
+  ShoppingBag,
+  FileText,
+  Server,
+  Globe,
+  UserCheck,
+  Wallet,
 } from "lucide-react";
 import { SystemResourcesModal } from "@/components/system/system-resources-modal";
-import { getStoredUser, clearAuthSession, isFounder, AuthUser } from "@/lib/auth";
+import { ThemeToggle } from "@/components/theme/theme-toggle";
+import { getStoredUser, getStoredToken, clearAuthSession, isFounder, AuthUser } from "@/lib/auth";
+
+interface HeaderNotification {
+  id: string;
+  kind: "QUOTE_REQUEST" | "ORDER";
+  reference: string;
+  customer_name: string;
+  title: string;
+  detail: string;
+  status: string;
+  created_at: string;
+  href: string;
+}
+
+const NOTIF_LAST_SEEN_KEY = "visioncraft_notifications_last_seen";
+
+function timeAgo(iso: string): string {
+  if (!iso) return "";
+  const diffSec = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
+  if (diffSec < 60) return "just now";
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  const diffDay = Math.floor(diffHr / 24);
+  return `${diffDay}d ago`;
+}
 
 interface HeaderProps {
   currentPartner: string;
   onPartnerChange?: (partner: string) => void;
 }
+
+const FOUNDER_NAV_ITEMS = [
+  { name: "Accounts", href: "/admin", icon: Wallet },
+  { name: "Orders & Quotes", href: "/orders", icon: ShoppingBag },
+  { name: "3D Printing", href: "/3d-printing", icon: Layers },
+  { name: "PCB Printing", href: "/engineering", icon: Cpu },
+  { name: "System Health", href: "/system", icon: Server },
+  { name: "Customer Portal", href: "/portal", icon: UserCheck },
+  { name: "Public Site", href: "/", icon: Globe },
+];
 
 export function Header({ currentPartner }: HeaderProps) {
   const pathname = usePathname();
@@ -35,284 +76,494 @@ export function Header({ currentPartner }: HeaderProps) {
   const [isResourceModalOpen, setIsResourceModalOpen] = useState(false);
   const [quickStats, setQuickStats] = useState<{ cpu: number; ram: number } | null>(null);
   const [isProfileDropdownOpen, setIsProfileDropdownOpen] = useState(false);
+  const [isNotifOpen, setIsNotifOpen] = useState(false);
+  const [notifications, setNotifications] = useState<HeaderNotification[]>([]);
+  const [lastSeenAt, setLastSeenAt] = useState<number>(0);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
+  const notifRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setMounted(true);
-    setUser(getStoredUser());
+    const stored = getStoredUser();
+    setUser(stored);
+    try {
+      const savedSeen = Number(localStorage.getItem(NOTIF_LAST_SEEN_KEY) || "0");
+      if (!Number.isNaN(savedSeen)) setLastSeenAt(savedSeen);
+    } catch {
+      // ignore storage errors
+    }
 
     const handleClickOutside = (event: MouseEvent) => {
       if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
         setIsProfileDropdownOpen(false);
       }
+      if (notifRef.current && !notifRef.current.contains(event.target as Node)) {
+        setIsNotifOpen(false);
+      }
     };
     document.addEventListener("mousedown", handleClickOutside);
 
-    const fetchQuickStats = async () => {
-      try {
-        const res = await fetch("/api/v1/system/resources");
-        if (res.ok) {
-          const data = await res.json();
-          setQuickStats({
-            cpu: data.host?.cpu_load_percent ?? 0,
-            ram: data.process?.current_rss_mb ?? 0,
-          });
+    // Only poll live system telemetry & founder notifications for authorized founders
+    let statsTimer: ReturnType<typeof setInterval> | null = null;
+    let notifTimer: ReturnType<typeof setInterval> | null = null;
+    if (isFounder(stored)) {
+      const fetchQuickStats = async () => {
+        try {
+          const res = await fetch("/api/v1/system/resources");
+          if (res.ok) {
+            const data = await res.json();
+            setQuickStats({
+              cpu: data.host?.cpu_load_percent ?? 0,
+              ram: data.process?.current_rss_mb ?? 0,
+            });
+          }
+        } catch {
+          // Silently skip if backend not reachable
         }
-      } catch (err) {
-        // Silently skip if backend not reachable
-      }
-    };
+      };
 
-    fetchQuickStats();
-    const timer = setInterval(fetchQuickStats, 8000);
+      const fetchNotifications = async () => {
+        try {
+          const token = getStoredToken();
+          if (!token) return;
+          const res = await fetch("/api/v1/commercial/notifications?limit=15", {
+            headers: { Authorization: `Bearer ${token}` },
+          });
+          if (res.ok) {
+            const data = await res.json();
+            setNotifications(Array.isArray(data.items) ? data.items : []);
+          }
+        } catch {
+          // Silently skip if backend not reachable
+        }
+      };
+
+      fetchQuickStats();
+      fetchNotifications();
+      statsTimer = setInterval(fetchQuickStats, 10000);
+      notifTimer = setInterval(fetchNotifications, 30000);
+    }
+
     return () => {
-      clearInterval(timer);
+      if (statsTimer) clearInterval(statsTimer);
+      if (notifTimer) clearInterval(notifTimer);
       document.removeEventListener("mousedown", handleClickOutside);
     };
   }, []);
+
+  const unreadCount = notifications.filter((n) => {
+    const t = new Date(n.created_at).getTime();
+    return !Number.isNaN(t) && t > lastSeenAt;
+  }).length;
+
+  const toggleNotifications = () => {
+    const next = !isNotifOpen;
+    setIsNotifOpen(next);
+    setIsProfileDropdownOpen(false);
+    if (next) {
+      const now = Date.now();
+      setLastSeenAt(now);
+      try {
+        localStorage.setItem(NOTIF_LAST_SEEN_KEY, String(now));
+      } catch {
+        // ignore storage errors
+      }
+    }
+  };
+
+  // Close mobile menu when navigating
+  useEffect(() => {
+    setMobileMenuOpen(false);
+  }, [pathname]);
 
   const handleLogout = () => {
     clearAuthSession();
     setUser(null);
     setIsProfileDropdownOpen(false);
+    setMobileMenuOpen(false);
     window.location.href = "/";
   };
 
-  // If user is NOT a founder (Guest or Customer), render the Public Studio Navigation
+  // Public / Customer Header
   if (mounted && !isFounder(user)) {
     return (
-      <header className="h-16 border-b border-slate-800 bg-slate-900/95 backdrop-blur-md px-4 sm:px-6 flex items-center justify-between sticky top-0 z-30 shadow-md">
-        {/* Brand & Studio Links */}
-        <div className="flex items-center space-x-6">
-          <Link href="/" className="flex items-center space-x-2.5 group">
-            <div className="w-8 h-8 rounded-lg overflow-hidden bg-slate-800 flex items-center justify-center shrink-0 border border-slate-700 shadow-xs group-hover:scale-105 transition-transform">
-              <Image
-                src="/logo-icon.png"
-                alt="VisionCraft"
-                width={32}
-                height={32}
-                className="object-contain"
-                priority
-              />
-            </div>
-            <div>
-              <span className="font-bold text-sm tracking-tight text-white block leading-none">
+      <header className="border-b border-slate-800 bg-slate-900/95 backdrop-blur-md sticky top-0 z-30 shadow-md">
+        <div className="h-16 px-4 sm:px-6 flex items-center justify-between">
+          {/* Brand & Studio Links */}
+          <div className="flex items-center space-x-6">
+            <Link href="/" className="flex items-center space-x-2.5 group">
+              <div className="w-8 h-8 rounded-lg overflow-hidden bg-slate-800 flex items-center justify-center shrink-0 border border-slate-700">
+                <Image
+                  src="/logo-icon.png"
+                  alt="VisionCraft"
+                  width={32}
+                  height={32}
+                  className="object-contain"
+                  priority
+                />
+              </div>
+              <span className="font-bold text-sm tracking-tight text-white">
                 VisionCraft
               </span>
-              <span className="text-[10px] text-blue-400 font-medium block mt-0.5">
-                Engineering Studio
-              </span>
-            </div>
-          </Link>
+            </Link>
 
-          {/* Navigation Links for Studio Visitors */}
-          <nav className="hidden md:flex items-center space-x-1 text-xs">
-            <Link
-              href="/"
-              className={`px-3 py-1.5 rounded-lg transition-colors flex items-center space-x-1.5 ${
-                pathname === "/"
-                  ? "bg-slate-800 text-white font-semibold"
-                  : "text-slate-300 hover:text-white hover:bg-slate-800/60"
-              }`}
+            <nav className="hidden md:flex items-center space-x-1 text-xs">
+              <Link
+                href="/"
+                className={`px-3 py-1.5 rounded-lg transition-colors flex items-center space-x-1.5 ${
+                  pathname === "/"
+                    ? "bg-slate-800 text-white font-semibold"
+                    : "text-slate-300 hover:text-white hover:bg-slate-800/60"
+                }`}
+              >
+                <Home className="w-3.5 h-3.5" />
+                <span>Home</span>
+              </Link>
+              <Link
+                href="/3d-printing"
+                className={`px-3 py-1.5 rounded-lg transition-colors flex items-center space-x-1.5 ${
+                  pathname === "/3d-printing"
+                    ? "bg-blue-600 text-white font-semibold"
+                    : "text-slate-300 hover:text-white hover:bg-slate-800/60"
+                }`}
+              >
+                <Layers className="w-3.5 h-3.5" />
+                <span>3D Printing</span>
+              </Link>
+              <Link
+                href="/engineering"
+                className={`px-3 py-1.5 rounded-lg transition-colors flex items-center space-x-1.5 ${
+                  pathname === "/engineering"
+                    ? "bg-emerald-600 text-white font-semibold"
+                    : "text-slate-300 hover:text-white hover:bg-slate-800/60"
+                }`}
+              >
+                <Cpu className="w-3.5 h-3.5" />
+                <span>PCB Printing</span>
+              </Link>
+            </nav>
+          </div>
+
+          {/* Right Actions + Mobile Toggle */}
+          <div className="flex items-center space-x-2">
+            <ThemeToggle variant="dark" />
+            {user ? (
+              <div className="hidden sm:flex items-center space-x-2">
+                <Link
+                  href="/portal"
+                  className="px-3 py-1.5 rounded-lg bg-blue-600/20 text-blue-300 border border-blue-500/30 hover:bg-blue-600/30 text-xs font-semibold flex items-center space-x-1.5 transition"
+                >
+                  <User className="w-3.5 h-3.5" />
+                  <span>My Portal</span>
+                </Link>
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-slate-800 transition cursor-pointer"
+                  title="Sign out"
+                >
+                  <LogOut className="w-4 h-4" />
+                </button>
+              </div>
+            ) : (
+              <div className="hidden sm:flex items-center space-x-2">
+                <Link
+                  href="/login"
+                  className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-200 hover:bg-slate-800 transition flex items-center space-x-1"
+                >
+                  <LogIn className="w-3.5 h-3.5" />
+                  <span>Sign In</span>
+                </Link>
+                <Link
+                  href="/register"
+                  className="px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold shadow-sm transition flex items-center space-x-1"
+                >
+                  <UserPlus className="w-3.5 h-3.5" />
+                  <span>Register</span>
+                </Link>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen((v) => !v)}
+              className="md:hidden p-2 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 cursor-pointer"
+              aria-label="Toggle navigation menu"
             >
-              <Home className="w-3.5 h-3.5" />
+              {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+            </button>
+          </div>
+        </div>
+
+        {/* Mobile Public Menu */}
+        {mobileMenuOpen && (
+          <div className="md:hidden border-t border-slate-800 bg-slate-900 px-4 py-3 space-y-1 text-sm">
+            <Link href="/" className="flex items-center space-x-2.5 px-3 py-2 rounded-lg text-slate-200 hover:bg-slate-800">
+              <Home className="w-4 h-4 text-slate-400" />
               <span>Home</span>
             </Link>
-
-            <Link
-              href="/3d-printing"
-              className={`px-3 py-1.5 rounded-lg transition-colors flex items-center space-x-1.5 ${
-                pathname === "/3d-printing"
-                  ? "bg-blue-600 text-white font-semibold"
-                  : "text-slate-300 hover:text-white hover:bg-slate-800/60"
-              }`}
-            >
-              <Layers className="w-3.5 h-3.5 text-blue-400" />
+            <Link href="/3d-printing" className="flex items-center space-x-2.5 px-3 py-2 rounded-lg text-slate-200 hover:bg-slate-800">
+              <Layers className="w-4 h-4 text-blue-400" />
               <span>3D Printing</span>
             </Link>
-
-            <Link
-              href="/engineering"
-              className={`px-3 py-1.5 rounded-lg transition-colors flex items-center space-x-1.5 ${
-                pathname === "/engineering"
-                  ? "bg-emerald-600 text-white font-semibold"
-                  : "text-slate-300 hover:text-white hover:bg-slate-800/60"
-              }`}
-            >
-              <Cpu className="w-3.5 h-3.5 text-emerald-400" />
+            <Link href="/engineering" className="flex items-center space-x-2.5 px-3 py-2 rounded-lg text-slate-200 hover:bg-slate-800">
+              <Cpu className="w-4 h-4 text-emerald-400" />
               <span>PCB Printing</span>
             </Link>
-          </nav>
-        </div>
-
-        {/* Guest / Customer Actions */}
-        <div className="flex items-center space-x-2.5">
-          {user ? (
-            <div className="flex items-center space-x-3">
-              <Link
-                href="/portal"
-                className="px-3 py-1.5 rounded-lg bg-blue-600/20 text-blue-300 border border-blue-500/30 hover:bg-blue-600/30 text-xs font-semibold flex items-center space-x-1.5 transition"
-              >
-                <User className="w-3.5 h-3.5" />
-                <span>My Portal</span>
-              </Link>
-              <span className="hidden sm:inline text-xs font-medium text-slate-300">
-                {user.full_name}
-              </span>
-              <button
-                type="button"
-                onClick={handleLogout}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-slate-800 transition"
-                title="Log out"
-              >
-                <LogOut className="w-4 h-4" />
-              </button>
+            <div className="pt-2 mt-2 border-t border-slate-800 flex items-center gap-2">
+              {user ? (
+                <>
+                  <Link href="/portal" className="flex-1 text-center py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold">
+                    My Portal
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={handleLogout}
+                    className="px-3 py-2 rounded-lg bg-slate-800 text-rose-400 text-xs font-semibold cursor-pointer"
+                  >
+                    Sign Out
+                  </button>
+                </>
+              ) : (
+                <>
+                  <Link href="/login" className="flex-1 text-center py-2 rounded-lg bg-slate-800 text-white text-xs font-semibold">
+                    Sign In
+                  </Link>
+                  <Link href="/register" className="flex-1 text-center py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold">
+                    Register
+                  </Link>
+                </>
+              )}
             </div>
-          ) : (
-            <div className="flex items-center space-x-2">
-              <Link
-                href="/portal"
-                className="hidden sm:flex items-center space-x-1 px-3 py-1.5 text-xs font-semibold text-slate-300 hover:text-white transition"
-              >
-                <User className="w-3.5 h-3.5 text-blue-400" />
-                <span>Customer Portal</span>
-              </Link>
-              <Link
-                href="/login"
-                className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-200 hover:bg-slate-800 transition flex items-center space-x-1"
-              >
-                <LogIn className="w-3.5 h-3.5" />
-                <span>Sign In</span>
-              </Link>
-              <Link
-                href="/register"
-                className="px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold shadow-sm transition flex items-center space-x-1"
-              >
-                <UserPlus className="w-3.5 h-3.5" />
-                <span>Register</span>
-              </Link>
-            </div>
-          )}
-        </div>
+          </div>
+        )}
       </header>
     );
   }
 
-  // Authorized Founders Management Header
+  // Founder Management Header
   return (
     <>
-      <header className="h-16 border-b border-slate-200 bg-white px-4 sm:px-6 flex items-center justify-between gap-3 sticky top-0 z-30">
-        <div className="flex items-center space-x-3 min-w-0">
-          <Link href="/admin" className="md:hidden font-bold text-sm tracking-tight text-slate-900 shrink-0">
-            VisionCraft
-          </Link>
-          <div className="relative hidden sm:block w-64 md:w-80">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              placeholder="Search quotations, CAD models, stock, ledger..."
-              className="w-full pl-9 pr-4 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 text-slate-800"
-            />
-          </div>
-
-          {/* Live System Resource Monitoring Pill */}
-          <button
-            type="button"
-            onClick={() => setIsResourceModalOpen(true)}
-            className="hidden lg:flex items-center space-x-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 px-2.5 py-1 rounded-full border border-slate-300 transition-all cursor-pointer shadow-xs"
-            title="Inspect system & per-module computational resource consumption (/api/v1/system/resources)"
-          >
-            <Activity className="w-3.5 h-3.5 text-blue-600 animate-pulse" />
-            <span className="font-mono text-[11px] font-semibold text-slate-800">
-              {quickStats ? `CPU: ${quickStats.cpu}% • RAM: ${quickStats.ram}MB` : "Live Resources"}
-            </span>
-          </button>
-        </div>
-
-        <div className="flex items-center space-x-2 sm:space-x-3 shrink-0">
-          <button className="text-slate-400 hover:text-slate-600 p-1.5 rounded-full hover:bg-slate-100 transition-colors">
-            <Bell className="w-4 h-4" />
-          </button>
-
-          {/* User Profile / Avatar Dropdown at Top-Right Corner */}
-          <div className="relative" ref={dropdownRef}>
+      <header className="border-b border-slate-200 bg-white sticky top-0 z-30">
+        <div className="h-16 px-4 sm:px-6 flex items-center justify-between gap-3">
+          <div className="flex items-center space-x-3 min-w-0">
             <button
               type="button"
-              onClick={() => setIsProfileDropdownOpen(!isProfileDropdownOpen)}
-              className="flex items-center space-x-2 p-1 rounded-full hover:ring-2 hover:ring-blue-500 transition focus:outline-none"
-              title="User Account & Profile"
+              onClick={() => setMobileMenuOpen((v) => !v)}
+              className="md:hidden p-2 -ml-2 rounded-lg text-slate-600 hover:bg-slate-100 cursor-pointer"
+              aria-label="Toggle navigation menu"
             >
-              <div className="w-8 h-8 rounded-full bg-blue-600 text-white font-bold text-xs flex items-center justify-center shadow-xs overflow-hidden border border-blue-700">
-                {(user?.full_name || currentPartner).charAt(0)}
-              </div>
-              <span className="text-xs font-semibold text-slate-700 hidden sm:inline">
-                {user?.full_name || currentPartner}
-              </span>
-              <ChevronDown className="w-3.5 h-3.5 text-slate-500 hidden sm:block" />
+              {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
             </button>
 
-            {isProfileDropdownOpen && (
-              <div className="absolute right-0 mt-2 w-64 bg-white rounded-xl shadow-xl border border-slate-200 py-2 z-50 animate-in fade-in slide-in-from-top-2 duration-150">
-                <div className="px-4 py-3 border-b border-slate-100">
-                  <div className="flex items-center space-x-2 mb-1">
-                    <span className="font-semibold text-sm text-slate-900 truncate">
-                      {user?.full_name || currentPartner}
-                    </span>
-                    <span className="text-[10px] bg-blue-100 text-blue-700 font-bold px-1.5 py-0.5 rounded-full">
-                      Founder
-                    </span>
+            <Link href="/admin" className="md:hidden font-bold text-sm tracking-tight text-slate-900 shrink-0">
+              VisionCraft
+            </Link>
+
+            {/* Live System Resource Pill (founders only) */}
+            <button
+              type="button"
+              onClick={() => setIsResourceModalOpen(true)}
+              className="hidden sm:flex items-center space-x-2 text-xs font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 px-3 py-1.5 rounded-full border border-slate-200 transition-colors cursor-pointer"
+              title="Inspect live CPU and RAM usage"
+            >
+              <Activity className="w-3.5 h-3.5 text-blue-600" />
+              <span className="font-mono text-[11px] font-semibold text-slate-700">
+                {quickStats ? `CPU ${quickStats.cpu}% · RAM ${quickStats.ram} MB` : "System status"}
+              </span>
+            </button>
+          </div>
+
+          <div className="flex items-center space-x-2 shrink-0">
+            <ThemeToggle variant="light" />
+
+            {/* Founder Notifications Bell */}
+            <div className="relative" ref={notifRef}>
+              <button
+                type="button"
+                onClick={toggleNotifications}
+                className="relative p-2 rounded-lg text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition cursor-pointer"
+                title="Customer orders & quote notifications"
+                aria-label="Notifications"
+              >
+                <Bell className="w-4 h-4" />
+                {unreadCount > 0 && (
+                  <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center">
+                    {unreadCount > 9 ? "9+" : unreadCount}
+                  </span>
+                )}
+              </button>
+
+              {isNotifOpen && (
+                <div className="absolute right-0 mt-2 w-80 bg-white rounded-xl shadow-xl border border-slate-200 overflow-hidden z-50">
+                  <div className="px-4 py-2.5 border-b border-slate-100 flex items-center justify-between">
+                    <span className="text-xs font-bold text-slate-900">Notifications</span>
+                    <span className="text-[10px] text-slate-500">Recent orders &amp; quotes</span>
                   </div>
-                  <p className="text-xs text-slate-500 truncate">
-                    {user?.email || `${currentPartner.toLowerCase().replace(/\s+/g, "")}@visioncraft.lk`}
-                  </p>
+                  <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">
+                    {notifications.length === 0 ? (
+                      <p className="px-4 py-6 text-xs text-slate-500 text-center">
+                        No recent customer orders or quote requests.
+                      </p>
+                    ) : (
+                      notifications.map((item) => (
+                        <Link
+                          key={item.id}
+                          href={item.href}
+                          onClick={() => setIsNotifOpen(false)}
+                          className="flex items-start gap-2.5 px-4 py-3 hover:bg-slate-50 transition text-xs"
+                        >
+                          <div
+                            className={`p-1.5 rounded-lg shrink-0 mt-0.5 ${
+                              item.kind === "ORDER"
+                                ? "bg-emerald-50 text-emerald-600"
+                                : "bg-blue-50 text-blue-600"
+                            }`}
+                          >
+                            {item.kind === "ORDER" ? (
+                              <ShoppingBag className="w-3.5 h-3.5" />
+                            ) : (
+                              <FileText className="w-3.5 h-3.5" />
+                            )}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-semibold text-slate-900 truncate">
+                                {item.customer_name}
+                              </span>
+                              <span className="text-[10px] text-slate-400 shrink-0">
+                                {timeAgo(item.created_at)}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-slate-600 truncate">
+                              {item.title} · <span className="font-mono">{item.reference}</span>
+                            </p>
+                            {item.detail && (
+                              <p className="text-[10px] text-slate-400 truncate mt-0.5">
+                                {item.detail}
+                              </p>
+                            )}
+                          </div>
+                        </Link>
+                      ))
+                    )}
+                  </div>
+                  <div className="px-4 py-2 border-t border-slate-100 bg-slate-50 text-center">
+                    <Link
+                      href="/orders"
+                      onClick={() => setIsNotifOpen(false)}
+                      className="text-[11px] font-semibold text-blue-600 hover:underline"
+                    >
+                      View all orders &amp; quotes
+                    </Link>
+                  </div>
                 </div>
+              )}
+            </div>
 
-                <div className="py-1">
-                  <Link
-                    href="/admin"
-                    onClick={() => setIsProfileDropdownOpen(false)}
-                    className="flex items-center space-x-2.5 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 hover:text-blue-600 transition"
-                  >
-                    <LayoutDashboard className="w-4 h-4 text-slate-400" />
-                    <span>Executive Dashboard</span>
-                  </Link>
-
-                  <Link
-                    href="/portal"
-                    onClick={() => setIsProfileDropdownOpen(false)}
-                    className="flex items-center space-x-2.5 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 hover:text-blue-600 transition"
-                  >
-                    <User className="w-4 h-4 text-slate-400" />
-                    <span>Customer Portal View</span>
-                  </Link>
-
-                  <Link
-                    href="/system"
-                    onClick={() => setIsProfileDropdownOpen(false)}
-                    className="flex items-center space-x-2.5 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 hover:text-blue-600 transition"
-                  >
-                    <Shield className="w-4 h-4 text-slate-400" />
-                    <span>System Resources</span>
-                  </Link>
+            {/* Top-right profile dropdown */}
+            <div className="relative" ref={dropdownRef}>
+              <button
+                type="button"
+                onClick={() => setIsProfileDropdownOpen((v) => !v)}
+                className="flex items-center space-x-2 py-1 pl-1 pr-2 rounded-full hover:bg-slate-100 transition focus:outline-none cursor-pointer"
+                title="Account menu"
+              >
+                <div className="w-8 h-8 rounded-full bg-blue-600 text-white font-bold text-xs flex items-center justify-center shrink-0">
+                  {(user?.full_name || currentPartner).charAt(0)}
                 </div>
+                <span className="text-xs font-semibold text-slate-700 hidden sm:inline">
+                  {user?.full_name || currentPartner}
+                </span>
+                <ChevronDown className="w-3.5 h-3.5 text-slate-500 hidden sm:block" />
+              </button>
 
-                <div className="border-t border-slate-100 pt-1 mt-1">
-                  <button
-                    type="button"
-                    onClick={handleLogout}
-                    className="w-full flex items-center space-x-2.5 px-4 py-2 text-xs font-semibold text-rose-600 hover:bg-rose-50 transition text-left"
-                  >
-                    <LogOut className="w-4 h-4 text-rose-500" />
-                    <span>Sign Out / Log Out</span>
-                  </button>
+              {isProfileDropdownOpen && (
+                <div className="absolute right-0 mt-2 w-60 bg-white rounded-xl shadow-xl border border-slate-200 py-2 z-50">
+                  <div className="px-4 py-2.5 border-b border-slate-100">
+                    <div className="flex items-center space-x-2">
+                      <span className="font-semibold text-sm text-slate-900 truncate">
+                        {user?.full_name || currentPartner}
+                      </span>
+                      <span className="text-[10px] bg-blue-100 text-blue-700 font-bold px-1.5 py-0.5 rounded-full">
+                        Founder
+                      </span>
+                    </div>
+                    {user?.email && (
+                      <p className="text-xs text-slate-500 truncate mt-0.5">{user.email}</p>
+                    )}
+                  </div>
+
+                  <div className="py-1">
+                    <Link
+                      href="/admin"
+                      onClick={() => setIsProfileDropdownOpen(false)}
+                      className="flex items-center space-x-2.5 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                    >
+                      <Wallet className="w-4 h-4 text-slate-400" />
+                      <span>Accounts</span>
+                    </Link>
+                    <Link
+                      href="/portal"
+                      onClick={() => setIsProfileDropdownOpen(false)}
+                      className="flex items-center space-x-2.5 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                    >
+                      <User className="w-4 h-4 text-slate-400" />
+                      <span>Customer Portal</span>
+                    </Link>
+                    <Link
+                      href="/system"
+                      onClick={() => setIsProfileDropdownOpen(false)}
+                      className="flex items-center space-x-2.5 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                    >
+                      <Server className="w-4 h-4 text-slate-400" />
+                      <span>System Health</span>
+                    </Link>
+                  </div>
+
+                  <div className="border-t border-slate-100 pt-1 mt-1">
+                    <button
+                      type="button"
+                      onClick={handleLogout}
+                      className="w-full flex items-center space-x-2.5 px-4 py-2 text-xs font-semibold text-rose-600 hover:bg-rose-50 transition text-left cursor-pointer"
+                    >
+                      <LogOut className="w-4 h-4 text-rose-500" />
+                      <span>Sign Out</span>
+                    </button>
+                  </div>
                 </div>
-              </div>
-            )}
+              )}
+            </div>
           </div>
         </div>
+
+        {/* Mobile Founder Navigation Drawer */}
+        {mobileMenuOpen && (
+          <nav className="md:hidden border-t border-slate-200 bg-white px-3 py-2 space-y-0.5 text-xs">
+            {FOUNDER_NAV_ITEMS.map((item) => {
+              const isActive =
+                pathname === item.href ||
+                (item.href === "/admin" && pathname.startsWith("/admin"));
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  className={`flex items-center space-x-2.5 px-3 py-2.5 rounded-lg font-medium ${
+                    isActive
+                      ? "bg-blue-50 text-blue-700 font-semibold"
+                      : "text-slate-700 hover:bg-slate-50"
+                  }`}
+                >
+                  <item.icon className="w-4 h-4 shrink-0" />
+                  <span>{item.name}</span>
+                </Link>
+              );
+            })}
+          </nav>
+        )}
       </header>
 
-      {/* System Resources Modal */}
       <SystemResourcesModal
         isOpen={isResourceModalOpen}
         onClose={() => setIsResourceModalOpen(false)}

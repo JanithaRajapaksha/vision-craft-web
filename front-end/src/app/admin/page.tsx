@@ -140,6 +140,9 @@ export default function AccountsPage() {
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
   const [isSettleModalOpen, setIsSettleModalOpen] = useState(false);
   const [selectedActivity, setSelectedActivity] = useState<PersonalActivityItem | null>(null);
+  const [voidReasonInput, setVoidReasonInput] = useState<string>("");
+  const [voidTargetOpen, setVoidTargetOpen] = useState(false);
+  const [voidSubmitting, setVoidSubmitting] = useState(false);
 
   // Settle up form state
   const [settlementFromId, setSettlementFromId] = useState<string>("");
@@ -294,93 +297,49 @@ export default function AccountsPage() {
     }
   };
 
-  const handleVoidSettlement = async (settlementId: string) => {
-    const reason = prompt("Reason for voiding this settlement (required):");
-    if (reason === null) return;
-    if (reason.trim().length < 2) {
-      setFeedbackMessage({ type: "error", text: "A reason (at least 2 characters) is required to void a settlement." });
+  const submitVoid = async (reasonRaw: string) => {
+    const reason = reasonRaw.trim();
+    if (reason.length < 2) {
+      setFeedbackMessage({ type: "error", text: "Please enter a short reason (at least 2 characters)." });
       return;
     }
+    if (!selectedActivity) return;
+    setVoidSubmitting(true);
     try {
       const token = getStoredToken();
-      const res = await fetch(`/api/v1/founders/settlements/${settlementId}/void`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ reason: reason.trim() }),
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.detail || "Failed to void settlement");
+      let url = "";
+      if (selectedClaim) {
+        url = `/api/v1/founders/expenses/${selectedClaim.id}/void`;
+      } else if (selectedReceipt) {
+        url = selectedReceipt.order_id
+          ? `/api/v1/commercial/payments/${selectedReceipt.id}/void`
+          : `/api/v1/commercial/payments/direct/${selectedReceipt.id}/void`;
+      } else if (selectedSettlement) {
+        url = `/api/v1/founders/settlements/${selectedSettlement.id}/void`;
+      } else {
+        return;
       }
-      setFeedbackMessage({ type: "success", text: "Settlement voided via reversal event." });
-      setSelectedActivity(null);
-      await fetchData();
-    } catch (err: any) {
-      setFeedbackMessage({ type: "error", text: err.message || "Could not void settlement." });
-    }
-  };
-
-  const handleVoidExpense = async (claimId: string) => {
-    const reason = prompt("Reason for voiding this expense (required):");
-    if (reason === null) return;
-    if (reason.trim().length < 2) {
-      setFeedbackMessage({ type: "error", text: "A reason (at least 2 characters) is required to void an expense." });
-      return;
-    }
-    try {
-      const token = getStoredToken();
-      const res = await fetch(`/api/v1/founders/expenses/${claimId}/void`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ reason: reason.trim() }),
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.detail || "Failed to void expense");
-      }
-      setFeedbackMessage({ type: "success", text: "Expense voided via reversal event." });
-      setSelectedActivity(null);
-      await fetchData();
-    } catch (err: any) {
-      setFeedbackMessage({ type: "error", text: err.message || "Could not void expense." });
-    }
-  };
-
-  const handleVoidPayment = async (receipt: PaymentReceiptItem) => {
-    const reason = prompt("Reason for voiding this payment (required):");
-    if (reason === null) return;
-    if (reason.trim().length < 2) {
-      setFeedbackMessage({ type: "error", text: "A reason (at least 2 characters) is required to void a payment." });
-      return;
-    }
-    try {
-      const token = getStoredToken();
-      const url = receipt.order_id
-        ? `/api/v1/commercial/payments/${receipt.id}/void`
-        : `/api/v1/commercial/payments/direct/${receipt.id}/void`;
       const res = await fetch(url, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({ reason: reason.trim() }),
+        body: JSON.stringify({ reason }),
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        throw new Error(err.detail || "Failed to void payment");
+        throw new Error(err.detail || "Failed to void record");
       }
-      setFeedbackMessage({ type: "success", text: "Payment voided via reversal event." });
+      setFeedbackMessage({ type: "success", text: "Voided via reversal event." });
+      setVoidTargetOpen(false);
+      setVoidReasonInput("");
       setSelectedActivity(null);
       await fetchData();
     } catch (err: any) {
-      setFeedbackMessage({ type: "error", text: err.message || "Could not void payment." });
+      setFeedbackMessage({ type: "error", text: err.message || "Could not void record." });
+    } finally {
+      setVoidSubmitting(false);
     }
   };
 
@@ -917,7 +876,11 @@ export default function AccountsPage() {
               </div>
               <button
                 type="button"
-                onClick={() => setSelectedActivity(null)}
+                onClick={() => {
+                  setSelectedActivity(null);
+                  setVoidTargetOpen(false);
+                  setVoidReasonInput("");
+                }}
                 className="text-slate-400 hover:text-slate-700 p-1 cursor-pointer shrink-0"
               >
                 <X className="w-5 h-5" />
@@ -1017,36 +980,59 @@ export default function AccountsPage() {
                 </div>
               )}
 
+              {voidTargetOpen && (
+                <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 space-y-2">
+                  <label className="block font-bold text-rose-900">
+                    Reason for voiding (required)
+                  </label>
+                  <input
+                    type="text"
+                    autoFocus
+                    placeholder="e.g. Duplicate entry or wrong amount"
+                    value={voidReasonInput}
+                    onChange={(e) => setVoidReasonInput(e.target.value)}
+                    className="w-full px-3 py-2 bg-white border border-rose-300 rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-rose-500"
+                  />
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setVoidTargetOpen(false);
+                        setVoidReasonInput("");
+                      }}
+                      className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-semibold cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      disabled={voidSubmitting}
+                      onClick={() => submitVoid(voidReasonInput)}
+                      className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold disabled:opacity-50 cursor-pointer"
+                    >
+                      {voidSubmitting ? "Voiding..." : "Confirm Void"}
+                    </button>
+                  </div>
+                </div>
+              )}
+
               <div className="pt-2 flex items-center justify-between gap-2">
-                {selectedClaim &&
-                !selectedActivity.is_reversal &&
-                (selectedClaim.status === "POSTED" || selectedClaim.status === "APPROVED") ? (
-                  <button
-                    type="button"
-                    onClick={() => handleVoidExpense(selectedClaim.id)}
-                    className="px-3.5 py-2 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold cursor-pointer"
-                  >
-                    Void expense
-                  </button>
-                ) : selectedReceipt &&
+                {!voidTargetOpen &&
+                ((selectedClaim &&
                   !selectedActivity.is_reversal &&
-                  !selectedReceipt.voided_at ? (
+                  (selectedClaim.status === "POSTED" || selectedClaim.status === "APPROVED")) ||
+                  (selectedReceipt &&
+                    !selectedActivity.is_reversal &&
+                    !selectedReceipt.voided_at) ||
+                  (selectedSettlement &&
+                    !selectedActivity.is_reversal &&
+                    selectedSettlement.status === "CONFIRMED")) ? (
                   <button
                     type="button"
-                    onClick={() => handleVoidPayment(selectedReceipt)}
+                    onClick={() => setVoidTargetOpen(true)}
                     className="px-3.5 py-2 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold cursor-pointer"
                   >
-                    Void payment
-                  </button>
-                ) : selectedSettlement &&
-                  !selectedActivity.is_reversal &&
-                  selectedSettlement.status === "CONFIRMED" ? (
-                  <button
-                    type="button"
-                    onClick={() => handleVoidSettlement(selectedSettlement.id)}
-                    className="px-3.5 py-2 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold cursor-pointer"
-                  >
-                    Void settlement
+                    {selectedClaim ? "Void expense" : selectedReceipt ? "Void payment" : "Void settlement"}
                   </button>
                 ) : (
                   <span />
@@ -1054,7 +1040,11 @@ export default function AccountsPage() {
 
                 <button
                   type="button"
-                  onClick={() => setSelectedActivity(null)}
+                  onClick={() => {
+                    setSelectedActivity(null);
+                    setVoidTargetOpen(false);
+                    setVoidReasonInput("");
+                  }}
                   className="px-4 py-2 border border-slate-300 rounded-lg text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
                 >
                   Close

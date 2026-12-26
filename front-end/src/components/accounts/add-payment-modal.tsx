@@ -35,10 +35,10 @@ interface AddPaymentModalProps {
 const PAYMENT_METHODS = ["Cash", "Bank Transfer", "Card", "Other"];
 
 const SERVICE_TYPES = [
-  { value: "3D_PRINTING", label: "3D Printing (4010)" },
-  { value: "PCB_PRINTING", label: "PCB Printing (4020)" },
-  { value: "ENGINEERING", label: "Engineering Services (4040)" },
-  { value: "MIXED", label: "Other Revenue (4090)" },
+  { value: "3D_PRINTING", label: "3D Printing" },
+  { value: "PCB_PRINTING", label: "PCB Printing" },
+  { value: "ENGINEERING", label: "Engineering Services" },
+  { value: "MIXED", label: "Other" },
 ];
 
 function todayLocalISO(): string {

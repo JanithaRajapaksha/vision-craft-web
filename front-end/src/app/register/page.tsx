@@ -158,7 +158,7 @@ export default function RegisterPage() {
 
             <div>
               <label className="block text-xs font-medium text-slate-300 mb-1">
-                Phone Number (Mobile / WhatsApp)
+                Phone Number / WhatsApp <span className="text-slate-500">(Optional)</span>
               </label>
               <div className="relative rounded-lg shadow-sm">
                 <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-500">

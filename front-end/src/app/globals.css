@@ -55,3 +55,156 @@ body {
   font-feature-settings: "rlig" 1, "calt" 1;
 }
 
+/* Global Dark Mode surface/text adaptation (excludes printable A4 invoice sheet) */
+.dark body {
+  background-color: #020617;
+  color: #f1f5f9;
+}
+
+.dark :where(.bg-white):not(.invoice-print-sheet):not(.invoice-print-sheet *) {
+  background-color: #0f172a;
+}
+
+.dark :where(.bg-slate-50, .bg-slate-50\/70, .bg-slate-50\/80, .bg-slate-50\/50):not(.invoice-print-sheet):not(.invoice-print-sheet *) {
+  background-color: #111827;
+}
+
+.dark :where(.bg-slate-100):not(.invoice-print-sheet):not(.invoice-print-sheet *) {
+  background-color: #1e293b;
+}
+
+.dark :where(.hover\:bg-slate-50:hover, .hover\:bg-slate-50\/80:hover):not(.invoice-print-sheet):not(.invoice-print-sheet *) {
+  background-color: #1e293b;
+}
+
+.dark :where(.hover\:bg-slate-100:hover, .hover\:bg-slate-200:hover):not(.invoice-print-sheet):not(.invoice-print-sheet *) {
+  background-color: #334155;
+}
+
+.dark :where(.text-slate-950, .text-slate-900):not(.invoice-print-sheet):not(.invoice-print-sheet *) {
+  color: #f8fafc;
+}
+
+.dark :where(.text-slate-800):not(.invoice-print-sheet):not(.invoice-print-sheet *) {
+  color: #e2e8f0;
+}
+
+.dark :where(.text-slate-700):not(.invoice-print-sheet):not(.invoice-print-sheet *) {
+  color: #cbd5e1;
+}
+
+.dark :where(.text-slate-600):not(.invoice-print-sheet):not(.invoice-print-sheet *) {
+  color: #94a3b8;
+}
+
+.dark :where(.border-slate-100, .border-slate-200, .border-slate-200\/80):not(.invoice-print-sheet):not(.invoice-print-sheet *) {
+  border-color: #1e293b;
+}
+
+.dark :where(.border-slate-300):not(.invoice-print-sheet):not(.invoice-print-sheet *) {
+  border-color: #334155;
+}
+
+.dark :where(.divide-slate-100 > :not([hidden]) ~ :not([hidden]), .divide-slate-200 > :not([hidden]) ~ :not([hidden])):not(.invoice-print-sheet):not(.invoice-print-sheet *) {
+  border-color: #1e293b;
+}
+
+.dark :where(input, select, textarea):not(.invoice-print-sheet *) {
+  background-color: #0b1220;
+  color: #f1f5f9;
+  border-color: #334155;
+}
+
+.dark :where(input::placeholder, textarea::placeholder):not(.invoice-print-sheet *) {
+  color: #64748b;
+}
+
+/* Keep tinted status cards readable in dark mode */
+.dark :where(.bg-emerald-50, .bg-emerald-50\/70, .bg-emerald-50\/60):not(.invoice-print-sheet):not(.invoice-print-sheet *) {
+  background-color: rgba(6, 78, 59, 0.35);
+}
+.dark :where(.border-emerald-200):not(.invoice-print-sheet):not(.invoice-print-sheet *) {
+  border-color: rgba(16, 185, 129, 0.35);
+}
+.dark :where(.text-emerald-950, .text-emerald-900, .text-emerald-800):not(.invoice-print-sheet):not(.invoice-print-sheet *) {
+  color: #6ee7b7;
+}
+
+.dark :where(.bg-orange-50\/70, .bg-amber-50, .bg-amber-50\/70):not(.invoice-print-sheet):not(.invoice-print-sheet *) {
+  background-color: rgba(120, 53, 15, 0.35);
+}
+.dark :where(.border-orange-200, .border-amber-200, .border-amber-200\/80):not(.invoice-print-sheet):not(.invoice-print-sheet *) {
+  border-color: rgba(245, 158, 11, 0.35);
+}
+.dark :where(.text-amber-950, .text-amber-900, .text-amber-800):not(.invoice-print-sheet):not(.invoice-print-sheet *) {
+  color: #fcd34d;
+}
+
+.dark :where(.bg-blue-50, .bg-blue-50\/70, .bg-blue-50\/40):not(.invoice-print-sheet):not(.invoice-print-sheet *) {
+  background-color: rgba(30, 58, 138, 0.35);
+}
+.dark :where(.border-blue-200):not(.invoice-print-sheet):not(.invoice-print-sheet *) {
+  border-color: rgba(59, 130, 246, 0.35);
+}
+.dark :where(.text-blue-950, .text-blue-900, .text-blue-800):not(.invoice-print-sheet):not(.invoice-print-sheet *) {
+  color: #93c5fd;
+}
+
+.dark :where(.bg-rose-50):not(.invoice-print-sheet):not(.invoice-print-sheet *) {
+  background-color: rgba(136, 19, 55, 0.35);
+}
+.dark :where(.border-rose-200, .border-rose-300):not(.invoice-print-sheet):not(.invoice-print-sheet *) {
+  border-color: rgba(244, 63, 94, 0.4);
+}
+.dark :where(.text-rose-950, .text-rose-900, .text-rose-800, .text-rose-700):not(.invoice-print-sheet):not(.invoice-print-sheet *) {
+  color: #fda4af;
+}
+
+/* Always keep the A4 invoice document pure white paper */
+.invoice-print-sheet {
+  background-color: #ffffff !important;
+  color: #0f172a !important;
+}
+
+@page {
+  size: A4 portrait;
+  margin: 10mm;
+}
+
+@media print {
+  html,
+  body {
+    width: 210mm;
+    background: #ffffff !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  body * {
+    visibility: hidden;
+  }
+
+  .invoice-print-sheet,
+  .invoice-print-sheet * {
+    visibility: visible;
+  }
+
+  .invoice-print-sheet {
+    position: fixed !important;
+    top: 0 !important;
+    left: 0 !important;
+    width: 190mm !important;
+    min-height: 277mm !important;
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 10mm !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    z-index: 99999 !important;
+    page-break-inside: avoid;
+    break-inside: avoid;
+  }
+}
+

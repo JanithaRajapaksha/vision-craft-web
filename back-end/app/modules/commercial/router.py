@@ -183,31 +183,36 @@ def _serialize_order(order: Order, is_staff: bool) -> dict:
     return data
 
 
-async def get_next_quotation_number(db: AsyncSession) -> str:
-    year = datetime.now(timezone.utc).year
-    prefix = f"QT-{year}-"
-    query = select(func.count(Quotation.id)).where(Quotation.quotation_number.like(f"{prefix}%"))
-    result = await db.execute(query)
-    count = result.scalar() or 0
-    return f"{prefix}{count + 1:04d}"
+async def _resolve_unique_ref(db: AsyncSession, model, column, preferred: str) -> str:
+    """Reuse the shared order number when available; otherwise allocate a fresh ORD-YYYY-XXXX."""
+    existing = await db.execute(select(model.id).where(column == preferred))
+    if existing.scalar_one_or_none() is None:
+        return preferred
+    return await get_next_order_number(db)
 
 
 async def get_next_order_number(db: AsyncSession) -> str:
+    """Allocate the next unified reference number (ORD-YYYY-XXXX) across quotes, orders, and invoices."""
     year = datetime.now(timezone.utc).year
     prefix = f"ORD-{year}-"
-    query = select(func.count(Order.id)).where(Order.order_number.like(f"{prefix}%"))
-    result = await db.execute(query)
-    count = result.scalar() or 0
-    return f"{prefix}{count + 1:04d}"
+    max_seq = 0
+    for column in (Order.order_number, Quotation.quotation_number, Invoice.invoice_number):
+        rows = (await db.execute(select(column).where(column.like(f"{prefix}%")))).scalars().all()
+        for val in rows:
+            suffix = val[len(prefix):]
+            if suffix.isdigit():
+                max_seq = max(max_seq, int(suffix))
+    return f"{prefix}{max_seq + 1:04d}"
+
+
+async def get_next_quotation_number(db: AsyncSession) -> str:
+    """Unified with order number so Quote -> Order -> Invoice share a single reference."""
+    return await get_next_order_number(db)
 
 
 async def get_next_invoice_number(db: AsyncSession) -> str:
-    year = datetime.now(timezone.utc).year
-    prefix = f"INV-{year}-"
-    query = select(func.count(Invoice.id)).where(Invoice.invoice_number.like(f"{prefix}%"))
-    result = await db.execute(query)
-    count = result.scalar() or 0
-    return f"{prefix}{count + 1:04d}"
+    """Unified with order number so Quote -> Order -> Invoice share a single reference."""
+    return await get_next_order_number(db)
 
 
 @router.post("/quotations/from-slice", status_code=status.HTTP_201_CREATED)
@@ -713,6 +718,31 @@ async def customer_reject_revised_price(
     return _serialize_quotation(quote, is_staff=_is_staff_user(current_user))
 
 
+DISCOUNT_THRESHOLD_LKR = Decimal("10000.00")
+
+
+def _resolve_invoice_discount(subtotal: Decimal, requested_discount: Decimal) -> tuple[Decimal, Decimal]:
+    """Validate and apply an invoice discount (allowed only for orders strictly above Rs. 10,000)."""
+    discount = Decimal(str(requested_discount or 0)).quantize(Decimal("0.01"))
+    sub = Decimal(str(subtotal)).quantize(Decimal("0.01"))
+    if discount < Decimal("0.00"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Discount cannot be negative.",
+        )
+    if discount > Decimal("0.00") and sub <= DISCOUNT_THRESHOLD_LKR:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Discounts can only be issued for orders above Rs. 10,000.00.",
+        )
+    if discount >= sub:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Discount must be less than the order total.",
+        )
+    return discount, (sub - discount).quantize(Decimal("0.01"))
+
+
 @router.post("/quotations/{quotation_id}/generate-invoice", response_model=InvoiceResponse, status_code=status.HTTP_201_CREATED)
 async def generate_final_invoice(
     quotation_id: str,
@@ -740,13 +770,17 @@ async def generate_final_invoice(
 
     now = datetime.now(timezone.utc)
     due_date = now + timedelta(days=payload.due_days)
-    invoice_number = await get_next_invoice_number(db)
+    # Keep a single unified reference number across Quote, Order, and Invoice
+    shared_ref = quote.order.order_number if quote.order else quote.quotation_number
+    invoice_number = await _resolve_unique_ref(db, Invoice, Invoice.invoice_number, shared_ref)
     final_amount = quote.final_amount_lkr or quote.total_amount_lkr
     if not final_amount or final_amount <= Decimal("0.00"):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Cannot issue an official invoice before a final price has been set.",
         )
+
+    discount_lkr, grand_total_lkr = _resolve_invoice_discount(final_amount, payload.discount_lkr)
 
     invoice = Invoice(
         id=str(uuid.uuid4()),
@@ -757,8 +791,8 @@ async def generate_final_invoice(
         customer_phone=quote.customer_phone,
         customer_email=quote.customer_email,
         subtotal_lkr=final_amount,
-        discount_lkr=Decimal("0.00"),
-        total_amount_lkr=final_amount,
+        discount_lkr=discount_lkr,
+        total_amount_lkr=grand_total_lkr,
         status=InvoiceStatus.ISSUED.value,
         issue_date=now,
         due_date=due_date,
@@ -767,9 +801,71 @@ async def generate_final_invoice(
         created_at=now,
     )
     db.add(invoice)
+    await db.flush()
+
     quote.status = QuotationStatus.INVOICED.value
+    quote.discount_lkr = discount_lkr
+    quote.total_amount_lkr = grand_total_lkr
+    quote.final_amount_lkr = grand_total_lkr
+
     if quote.order:
         quote.order.invoice_id = invoice.id
+        quote.order.total_amount_lkr = grand_total_lkr
+        quote.order.final_amount_lkr = grand_total_lkr
+        invoice.order_id = quote.order.id
+    else:
+        # Automatically queue a production Order when invoicing a Quote that has no Order yet
+        td = quote.technical_details or {}
+        is_pcb = bool(td.get("is_pcb_request")) or (
+            any("pcb" in (it.material or "").lower() or "pcb" in (it.title or "").lower() for it in (quote.items or []))
+        )
+        order_type = "PCB_PRINTING" if is_pcb else "3D_PRINTING"
+        order_number = await _resolve_unique_ref(db, Order, Order.order_number, shared_ref)
+        new_order = Order(
+            id=str(uuid.uuid4()),
+            order_number=order_number,
+            quotation_id=quote.id,
+            client_id=quote.client_id,
+            customer_name=quote.customer_name,
+            customer_phone=quote.customer_phone,
+            customer_email=quote.customer_email,
+            order_type=order_type,
+            status=OrderStatus.QUEUED.value,
+            payment_status=PaymentStatus.UNPAID.value,
+            paid_amount_lkr=Decimal("0.00"),
+            total_amount_lkr=grand_total_lkr,
+            estimated_amount_lkr=quote.estimated_amount_lkr or final_amount,
+            final_amount_lkr=grand_total_lkr,
+            price_revision_notes=quote.price_revision_notes,
+            price_revisions=list(quote.price_revisions or []),
+            technical_details=dict(td),
+            approved_by_partner=current_user.full_name,
+            invoice_id=invoice.id,
+            notes=payload.notes or quote.notes,
+            assigned_partner=current_user.full_name,
+            created_at=now,
+        )
+        db.add(new_order)
+        await db.flush()
+
+        for q_item in quote.items or []:
+            db.add(
+                OrderItem(
+                    id=str(uuid.uuid4()),
+                    order_id=new_order.id,
+                    slicing_job_id=q_item.slicing_job_id,
+                    title=q_item.title,
+                    description=q_item.description,
+                    material=q_item.material,
+                    layer_height_mm=q_item.layer_height_mm,
+                    filament_grams=q_item.filament_grams,
+                    estimated_hours=q_item.estimated_hours,
+                    quantity=q_item.quantity,
+                    unit_price_lkr=q_item.unit_price_lkr,
+                    total_price_lkr=q_item.total_price_lkr,
+                )
+            )
+        invoice.order_id = new_order.id
 
     await db.commit()
     await db.refresh(invoice)
@@ -999,13 +1095,16 @@ async def generate_order_invoice(
 
     now = datetime.now(timezone.utc)
     due_date = now + timedelta(days=payload.due_days)
-    invoice_number = await get_next_invoice_number(db)
+    # Reuse the order's number for the invoice
+    invoice_number = await _resolve_unique_ref(db, Invoice, Invoice.invoice_number, order.order_number)
     final_amount = order.final_amount_lkr or order.total_amount_lkr
     if not final_amount or final_amount <= Decimal("0.00"):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Cannot issue an official invoice before a final price has been set.",
         )
+
+    discount_lkr, grand_total_lkr = _resolve_invoice_discount(final_amount, payload.discount_lkr)
 
     invoice = Invoice(
         id=str(uuid.uuid4()),
@@ -1016,8 +1115,8 @@ async def generate_order_invoice(
         customer_phone=order.customer_phone,
         customer_email=order.customer_email,
         subtotal_lkr=final_amount,
-        discount_lkr=Decimal("0.00"),
-        total_amount_lkr=final_amount,
+        discount_lkr=discount_lkr,
+        total_amount_lkr=grand_total_lkr,
         status=InvoiceStatus.ISSUED.value,
         issue_date=now,
         due_date=due_date,
@@ -1029,6 +1128,8 @@ async def generate_order_invoice(
     await db.flush()
 
     order.invoice_id = invoice.id
+    order.total_amount_lkr = grand_total_lkr
+    order.final_amount_lkr = grand_total_lkr
     await db.commit()
     await db.refresh(invoice)
     return invoice
@@ -1677,6 +1778,72 @@ async def void_direct_payment_receipt(
 
     names = await _user_names_for_receipts(db, [receipt])
     return _to_receipt_response(receipt, names)
+
+
+@router.get("/notifications")
+async def list_founder_notifications(
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_roles(UserRole.FOUNDER, UserRole.SUPER_ADMIN))],
+    limit: int = Query(20, ge=1, le=50),
+):
+    """Recent customer quote requests and orders for founder notification bell."""
+    q_res = await db.execute(
+        select(Quotation)
+        .options(selectinload(Quotation.items))
+        .order_by(desc(Quotation.created_at))
+        .limit(15)
+    )
+    o_res = await db.execute(
+        select(Order)
+        .options(selectinload(Order.items))
+        .order_by(desc(Order.created_at))
+        .limit(15)
+    )
+
+    items: list[dict] = []
+
+    for q in q_res.scalars().all():
+        td = q.technical_details or {}
+        is_pcb = bool(td.get("is_pcb_request")) or any(
+            "pcb" in (it.material or "").lower() or "pcb" in (it.title or "").lower()
+            for it in (q.items or [])
+        )
+        svc = "PCB Printing" if is_pcb else "3D Printing"
+        first_item = q.items[0].title if q.items else svc
+        items.append(
+            {
+                "id": f"quote-{q.id}",
+                "kind": "QUOTE_REQUEST",
+                "reference": q.quotation_number,
+                "customer_name": q.customer_name,
+                "title": f"Quote request ({svc})",
+                "detail": first_item,
+                "status": q.status,
+                "created_at": q.created_at.isoformat() if q.created_at else "",
+                "href": "/orders",
+            }
+        )
+
+    for o in o_res.scalars().all():
+        svc = "PCB Printing" if o.order_type == "PCB_PRINTING" else "3D Printing"
+        first_item = o.items[0].title if o.items else svc
+        items.append(
+            {
+                "id": f"order-{o.id}",
+                "kind": "ORDER",
+                "reference": o.order_number,
+                "customer_name": o.customer_name,
+                "title": f"Order ({svc})",
+                "detail": first_item,
+                "status": o.status,
+                "created_at": o.created_at.isoformat() if o.created_at else "",
+                "href": "/orders",
+            }
+        )
+
+    items.sort(key=lambda x: x["created_at"], reverse=True)
+    return {"items": items[:limit]}
+
 
 
 

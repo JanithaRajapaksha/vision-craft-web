@@ -166,6 +166,7 @@ class ConfirmPriceRequest(BaseModel):
 class GenerateInvoiceRequest(BaseModel):
     due_days: int = Field(default=14, ge=1, le=90)
     notes: Optional[str] = None
+    discount_lkr: Decimal = Field(default=Decimal("0.00"), ge=0)
 
 
 class InvoiceResponse(BaseModel):

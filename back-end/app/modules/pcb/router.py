@@ -238,6 +238,9 @@ async def upload_and_analyze_pcb(
     )
 
 
+_SAMPLE_BOARD_CACHE: dict[float, dict] = {}
+
+
 @router.post("/sample-board")
 async def generate_and_analyze_sample_board(
     rate_per_cm2_lkr: Optional[Decimal] = None,
@@ -246,7 +249,7 @@ async def generate_and_analyze_sample_board(
     current_user: Annotated[Optional[User], Depends(get_optional_user)] = None,
 ):
     """
-    Benchmark Test: Generates a standard 50x50mm single-sided PCB package.
+    Benchmark Test: Generates a standard 50x50mm single-sided PCB package (cached in-memory so PCB stays idle).
     Public users & customers receive geometry details only; founders/staff also see suggested price.
     """
     is_staff = _is_staff_user(current_user)
@@ -256,13 +259,26 @@ async def generate_and_analyze_sample_board(
     elif is_staff and rate_per_cm2_lkr is not None:
         configured_rate = rate_per_cm2_lkr
 
-    sample_zip = GerberEngine.generate_sample_pcb_package()
-    extracted = GerberEngine.identify_and_extract_files(sample_zip, "Benchmark_PCB.zip")
-    analysis = GerberEngine.analyze_pcb_package(
-        files=extracted,
-        rate_per_cm2_lkr=configured_rate,
-        pcb_thickness_mm=pcb_thickness_mm,
-    )
+    cache_key = round(float(pcb_thickness_mm), 2)
+    cached = _SAMPLE_BOARD_CACHE.get(cache_key)
+    if cached is None:
+        sample_zip = GerberEngine.generate_sample_pcb_package()
+        extracted = GerberEngine.identify_and_extract_files(sample_zip, "Benchmark_PCB.zip")
+        cached = GerberEngine.analyze_pcb_package(
+            files=extracted,
+            rate_per_cm2_lkr=configured_rate,
+            pcb_thickness_mm=pcb_thickness_mm,
+        )
+        _SAMPLE_BOARD_CACHE[cache_key] = cached
+
+    # Copy dict so founder rate updates never mutate cached entry
+    analysis = dict(cached)
+    if is_staff:
+        area = Decimal(str(analysis.get("area_cm2", 0)))
+        price = max(Decimal("500.00"), (area * configured_rate).quantize(Decimal("0.01")))
+        analysis["rate_per_cm2_lkr"] = f"{configured_rate:.2f}"
+        analysis["calculated_price_lkr"] = f"{price:.2f}"
+        analysis["formula_applied"] = f"{area} cm² × {configured_rate:.2f} LKR/cm² (Single-Sided CNC Board Milling)"
 
     return _serialize_pcb_analysis(
         is_staff=is_staff,

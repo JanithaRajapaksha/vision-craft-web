@@ -163,7 +163,7 @@ const MODULE_ICONS: Record<string, React.ElementType> = {
 
 export default function SystemResourcesPage() {
   const router = useRouter();
-  const [currentPartner, setCurrentPartner] = useState("Janitha");
+  const [currentPartner, setCurrentPartner] = useState("Founder");
   const [telemetry, setTelemetry] = useState<SystemTelemetry | null>(null);
   const [loading, setLoading] = useState(true);
   const [autoRefresh, setAutoRefresh] = useState(true);
@@ -182,6 +182,7 @@ export default function SystemResourcesPage() {
       setLoading(false);
       return;
     }
+    setCurrentPartner(user.full_name || "Founder");
   }, [router]);
 
   const fetchTelemetry = async () => {
@@ -250,26 +251,23 @@ export default function SystemResourcesPage() {
   }
 
   return (
-    <div className="flex h-screen bg-slate-900 text-slate-100 overflow-hidden font-sans">
-      <Sidebar onOpenQuickExpense={() => {}} />
+    <div className="flex min-h-screen lg:h-screen bg-slate-900 text-slate-100 lg:overflow-hidden font-sans">
+      <Sidebar />
 
-      <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
-        <Header
-          currentPartner={currentPartner}
-          onPartnerChange={setCurrentPartner}
-        />
+      <div className="flex-1 flex flex-col min-w-0 lg:overflow-hidden">
+        <Header currentPartner={currentPartner} />
 
         {/* Top Control Bar */}
-        <div className="px-6 py-3.5 bg-slate-950 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <div className="px-4 sm:px-6 py-3.5 bg-slate-950 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3 shrink-0">
           <div>
-            <div className="flex items-center space-x-2">
-              <h1 className="text-base font-bold text-white">Full-Stack Azure B2ats Resource Profiler</h1>
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-base font-bold text-white">System Health &amp; Resources</h1>
               <span className="text-[10px] px-2 py-0.5 rounded-full bg-blue-500/20 text-blue-300 border border-blue-500/30 font-mono font-bold">
                 Target: Azure B2ats v2 (2 vCPU, 1.0 GB RAM)
               </span>
             </div>
             <p className="text-xs text-slate-400 mt-0.5">
-              Live CPU & RAM telemetry across all 5 services: Frontend, Backend, Celery, Postgres & Redis
+              Live CPU &amp; RAM usage across Frontend, Backend, Celery, Postgres &amp; Redis
             </p>
           </div>
 
@@ -284,7 +282,7 @@ export default function SystemResourcesPage() {
               }`}
             >
               <RefreshCw className={`w-3.5 h-3.5 ${autoRefresh ? "animate-spin" : ""}`} />
-              <span>{autoRefresh ? "Auto (3s)" : "Paused"}</span>
+              <span>{autoRefresh ? "Auto (5s)" : "Paused"}</span>
             </button>
 
             <button
