@@ -172,13 +172,22 @@ function LoginForm() {
               key={f.email}
               type="button"
               onClick={() => handleQuickFounder(f.email)}
-              className="py-1 px-2.5 bg-slate-800/70 hover:bg-slate-700/80 border border-slate-700/60 rounded-md text-[11px] text-slate-300 hover:text-white transition text-left flex items-center space-x-1.5"
+              className="py-1 px-2.5 bg-slate-800/70 hover:bg-slate-700/80 border border-slate-700/60 rounded-md text-[11px] text-slate-300 hover:text-white transition text-left flex items-center space-x-1.5 cursor-pointer"
             >
               <ShieldCheck className="w-3 h-3 text-blue-400 shrink-0" />
               <span className="truncate">{f.name} (Founder)</span>
             </button>
           ))}
         </div>
+
+        <button
+          type="button"
+          onClick={() => handleQuickFounder("demo@visioncraft.lk")}
+          className="mt-2 w-full py-1.5 px-2.5 bg-emerald-950/50 hover:bg-emerald-900/60 border border-emerald-700/50 rounded-md text-[11px] text-emerald-300 hover:text-white transition flex items-center justify-center space-x-1.5 cursor-pointer"
+        >
+          <User className="w-3 h-3 text-emerald-400 shrink-0" />
+          <span>Demo Customer (demo@visioncraft.lk)</span>
+        </button>
       </div>
     </div>
   );

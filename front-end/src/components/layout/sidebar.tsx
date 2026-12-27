@@ -10,22 +10,20 @@ import {
   Wallet,
   ShoppingBag,
   Server,
-  Globe,
-  UserCheck,
   ChevronLeft,
   ChevronRight,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { getStoredUser, isFounder } from "@/lib/auth";
 
+const SHOW_SYSTEM_HEALTH = false;
+
 const founderNavigation = [
   { name: "Accounts", href: "/admin", icon: Wallet },
-  { name: "Orders & Quotes", href: "/orders", icon: ShoppingBag },
+  { name: "Orders", href: "/orders", icon: ShoppingBag },
   { name: "3D Printing", href: "/3d-printing", icon: Layers },
   { name: "PCB Printing", href: "/engineering", icon: Cpu },
-  { name: "System Health", href: "/system", icon: Server },
-  { name: "Customer Portal", href: "/portal", icon: UserCheck },
-  { name: "Public Site", href: "/", icon: Globe },
+  ...(SHOW_SYSTEM_HEALTH ? [{ name: "System Health", href: "/system", icon: Server }] : []),
 ];
 
 interface SidebarProps {
@@ -67,7 +65,7 @@ export function Sidebar({ onOpenQuickExpense: _onOpenQuickExpense }: SidebarProp
       <div>
         {/* Brand Header */}
         <div className="h-16 flex items-center justify-between px-3 border-b border-slate-800">
-          <Link href="/admin" className="flex items-center space-x-2.5 overflow-hidden">
+          <Link href="/" className="flex items-center space-x-2.5 overflow-hidden">
             <div className="w-8 h-8 rounded-lg overflow-hidden bg-slate-800 flex items-center justify-center shrink-0 border border-slate-700">
               <Image
                 src="/logo-icon.png"

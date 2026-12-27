@@ -570,19 +570,171 @@ export default function OrdersPage() {
     );
   }
 
-  // Filtered orders
-  const filteredOrders = orders.filter((o) => {
-    const matchesStatus = filterStatus === "ALL" || o.status === filterStatus;
-    const matchesPayment =
-      filterPayment === "ALL" ||
-      (filterPayment === "PAID" && o.payment_status === "PAID") ||
-      (filterPayment === "UNPAID" && o.payment_status !== "PAID");
+  // Build one unified list of Jobs/Orders (deduplicating quotes already linked to an order)
+  type JobFilter = "ALL" | "NEEDS_PRICE" | "TO_PRINT" | "UNPAID" | "DONE";
+  const jobFilter: JobFilter =
+    filterStatus === "NEEDS_PRICE" ||
+    filterStatus === "TO_PRINT" ||
+    filterStatus === "UNPAID" ||
+    filterStatus === "DONE"
+      ? (filterStatus as JobFilter)
+      : "ALL";
+
+  const linkedQuotationIds = new Set(
+    orders.map((o) => o.quotation_id).filter(Boolean) as string[]
+  );
+
+  type UnifiedJob = {
+    key: string;
+    reference: string;
+    customerName: string;
+    customerContact: string;
+    isPCB: boolean;
+    itemTitle: string;
+    itemMeta: string;
+    createdAt: string;
+    stage: "NEEDS_PRICE" | "READY_TO_INVOICE" | "QUEUED" | "COMPLETED" | "DELIVERED";
+    total: number;
+    paid: number;
+    balance: number;
+    paymentStatus: string;
+    paymentCollectedBy?: string;
+    paymentMethod?: string;
+    paidAt?: string;
+    order?: Order;
+    quote?: Quotation;
+    invoice?: Invoice;
+  };
+
+  const unifiedJobs: UnifiedJob[] = [
+    ...orders.map((o): UnifiedJob => {
+      const total = parseFloat(o.total_amount_lkr || "0") || 0;
+      const paid = parseFloat(o.paid_amount_lkr || "0") || 0;
+      const balance = Math.max(0, total - paid);
+      const isPCB = o.order_type === "PCB_PRINTING";
+      const inv =
+        o.invoice ||
+        invoices.find((i) => i.order_id === o.id || (o.invoice_id && i.id === o.invoice_id));
+      const stage: UnifiedJob["stage"] =
+        o.status === "DELIVERED"
+          ? "DELIVERED"
+          : o.status === "COMPLETED"
+          ? "COMPLETED"
+          : total <= 0 && !o.final_amount_lkr
+          ? "NEEDS_PRICE"
+          : "QUEUED";
+      return {
+        key: `order-${o.id}`,
+        reference: o.order_number,
+        customerName: o.customer_name,
+        customerContact: o.customer_phone || o.customer_email || "",
+        isPCB,
+        itemTitle: o.items[0]?.title || "Custom Job",
+        itemMeta: `Qty ${o.items[0]?.quantity || 1} · ${o.items[0]?.material || "Standard"}`,
+        createdAt: o.created_at,
+        stage,
+        total,
+        paid,
+        balance,
+        paymentStatus: o.payment_status,
+        paymentCollectedBy: o.payment_collected_by,
+        paymentMethod: o.payment_method,
+        paidAt: o.paid_at,
+        order: o,
+        invoice: inv,
+      };
+    }),
+    ...quotations
+      .filter((q) => !linkedQuotationIds.has(q.id) && !invoices.some((i) => i.quotation_id === q.id && i.order_id))
+      .map((q): UnifiedJob => {
+        const td = q.technical_details || {};
+        const isPCB =
+          Boolean(td.is_pcb_request) ||
+          (q.items || []).some(
+            (it) =>
+              (it.material || "").toLowerCase().includes("pcb") ||
+              (it.title || "").toLowerCase().includes("pcb")
+          );
+        const finalVal = parseFloat(q.final_amount_lkr || "0") || 0;
+        const estVal = parseFloat(q.estimated_amount_lkr || "0") || 0;
+        const total = finalVal > 0 ? finalVal : parseFloat(q.total_amount_lkr || "0") || 0;
+        const inv = q.invoice || invoices.find((i) => i.quotation_id === q.id);
+        const stage: UnifiedJob["stage"] =
+          inv || q.status === "INVOICED"
+            ? "QUEUED"
+            : finalVal > 0 || total > 0
+            ? "READY_TO_INVOICE"
+            : "NEEDS_PRICE";
+        const metaParts = [
+          `Qty ${q.items[0]?.quantity || 1}`,
+          q.items[0]?.material || td.material || (isPCB ? "Single-Sided PCB" : "PLA+"),
+        ];
+        if (td.filament_grams || q.items[0]?.filament_grams) {
+          metaParts.push(`${td.filament_grams || q.items[0]?.filament_grams} g`);
+        }
+        if (td.estimated_duration_formatted) {
+          metaParts.push(td.estimated_duration_formatted);
+        }
+        if (stage === "NEEDS_PRICE" && (td.suggested_price_lkr || estVal > 0)) {
+          metaParts.push(`Est. ${formatLKR(td.suggested_price_lkr || estVal)}`);
+        }
+        return {
+          key: `quote-${q.id}`,
+          reference: q.quotation_number,
+          customerName: q.customer_name,
+          customerContact: q.customer_phone || q.customer_email || "",
+          isPCB,
+          itemTitle: td.cad_filename || q.items[0]?.title || (isPCB ? "PCB Job" : "3D Print"),
+          itemMeta: metaParts.join(" · "),
+          createdAt: q.created_at,
+          stage,
+          total,
+          paid: 0,
+          balance: total,
+          paymentStatus: "UNPAID",
+          quote: q,
+          invoice: inv,
+        };
+      }),
+  ].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+  const counts = {
+    ALL: unifiedJobs.length,
+    NEEDS_PRICE: unifiedJobs.filter((j) => j.stage === "NEEDS_PRICE" || j.stage === "READY_TO_INVOICE").length,
+    TO_PRINT: unifiedJobs.filter((j) => j.stage === "QUEUED" || j.stage === "COMPLETED").length,
+    UNPAID: unifiedJobs.filter((j) => j.total > 0 && j.balance > 0 && j.invoice).length,
+    DONE: unifiedJobs.filter((j) => j.stage === "DELIVERED").length,
+  };
+
+  const filteredJobs = unifiedJobs.filter((j) => {
+    const q = searchQuery.trim().toLowerCase();
     const matchesSearch =
-      searchQuery === "" ||
-      o.order_number.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      o.customer_name.toLowerCase().includes(searchQuery.toLowerCase());
-    return matchesStatus && matchesPayment && matchesSearch;
+      !q ||
+      j.reference.toLowerCase().includes(q) ||
+      j.customerName.toLowerCase().includes(q) ||
+      j.itemTitle.toLowerCase().includes(q);
+    if (!matchesSearch) return false;
+    if (jobFilter === "NEEDS_PRICE") return j.stage === "NEEDS_PRICE" || j.stage === "READY_TO_INVOICE";
+    if (jobFilter === "TO_PRINT") return j.stage === "QUEUED" || j.stage === "COMPLETED";
+    if (jobFilter === "UNPAID") return j.total > 0 && j.balance > 0 && Boolean(j.invoice);
+    if (jobFilter === "DONE") return j.stage === "DELIVERED";
+    return true;
   });
+
+  const stageBadge = (stage: UnifiedJob["stage"], isPCB: boolean) => {
+    switch (stage) {
+      case "NEEDS_PRICE":
+        return { label: "Needs Price", cls: "bg-amber-50 text-amber-800 border-amber-200" };
+      case "READY_TO_INVOICE":
+        return { label: "Ready to Invoice", cls: "bg-blue-50 text-blue-800 border-blue-200" };
+      case "QUEUED":
+        return { label: isPCB ? "To Mill" : "To Print", cls: "bg-indigo-50 text-indigo-800 border-indigo-200" };
+      case "COMPLETED":
+        return { label: "Ready to Deliver", cls: "bg-emerald-50 text-emerald-800 border-emerald-200" };
+      case "DELIVERED":
+        return { label: "Delivered", cls: "bg-slate-100 text-slate-700 border-slate-200" };
+    }
+  };
 
   return (
     <div className="flex min-h-screen lg:h-screen lg:overflow-hidden bg-slate-100 font-sans">
@@ -591,7 +743,7 @@ export default function OrdersPage() {
       <div className="flex-1 flex flex-col min-w-0 lg:h-screen lg:overflow-hidden">
         <Header currentPartner={currentPartner} />
 
-        {/* Studio Subheader Toolbar */}
+        {/* Subheader */}
         <div className="bg-white border-b border-slate-200 px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-3 shrink-0">
           <div className="flex items-center space-x-3">
             <div className="p-2 bg-slate-900 text-white rounded-lg shadow-sm">
@@ -599,10 +751,10 @@ export default function OrdersPage() {
             </div>
             <div>
               <h1 className="text-base font-bold text-slate-900 tracking-tight">
-                Orders &amp; Quotes
+                Orders
               </h1>
               <p className="text-xs text-slate-500">
-                Set prices, issue invoices, record payments, and track delivery
+                One list from quote request to invoice, payment, and delivery
               </p>
             </div>
           </div>
@@ -627,457 +779,279 @@ export default function OrdersPage() {
           </div>
         </div>
 
-        {/* Main Section Navigation Tabs */}
-        <div className="bg-slate-50 border-b border-slate-200 px-4 sm:px-6 flex space-x-5 overflow-x-auto text-xs sm:text-sm font-semibold shrink-0">
-          <button
-            onClick={() => setMainTab("orders")}
-            className={`py-3 flex items-center space-x-2 border-b-2 cursor-pointer transition whitespace-nowrap ${
-              mainTab === "orders"
-                ? "border-blue-600 text-blue-600 font-bold"
-                : "border-transparent text-slate-500 hover:text-slate-900"
-            }`}
-          >
-            <ShoppingBag className="w-4 h-4" />
-            <span>Orders ({orders.length})</span>
-          </button>
+        {/* Simple Filter Bar */}
+        <div className="px-4 sm:px-6 py-3 bg-white border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-1.5 overflow-x-auto text-xs">
+            {(
+              [
+                { key: "ALL", label: "All" },
+                { key: "NEEDS_PRICE", label: "Needs Price" },
+                { key: "TO_PRINT", label: "To Print" },
+                { key: "UNPAID", label: "Unpaid" },
+                { key: "DONE", label: "Done" },
+              ] as const
+            ).map((pill) => (
+              <button
+                key={pill.key}
+                type="button"
+                onClick={() => setFilterStatus(pill.key)}
+                className={`px-3 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer whitespace-nowrap transition ${
+                  jobFilter === pill.key
+                    ? "bg-slate-900 text-white border-slate-900"
+                    : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"
+                }`}
+              >
+                {pill.label} ({counts[pill.key]})
+              </button>
+            ))}
+          </div>
 
-          <button
-            onClick={() => setMainTab("quotations")}
-            className={`py-3 flex items-center space-x-2 border-b-2 cursor-pointer transition whitespace-nowrap ${
-              mainTab === "quotations"
-                ? "border-blue-600 text-blue-600 font-bold"
-                : "border-transparent text-slate-500 hover:text-slate-900"
-            }`}
-          >
-            <FileText className="w-4 h-4" />
-            <span>Quotes ({quotations.length})</span>
-          </button>
-
-          <button
-            onClick={() => setMainTab("invoices")}
-            className={`py-3 flex items-center space-x-2 border-b-2 cursor-pointer transition whitespace-nowrap ${
-              mainTab === "invoices"
-                ? "border-blue-600 text-blue-600 font-bold"
-                : "border-transparent text-slate-500 hover:text-slate-900"
-            }`}
-          >
-            <Receipt className="w-4 h-4" />
-            <span>Invoices ({invoices.length})</span>
-          </button>
+          <div className="relative w-full sm:w-64">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              placeholder="Search order #, customer, item..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="w-full pl-8 pr-3 py-1.5 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </div>
         </div>
 
-        {/* TAB 1: PRODUCTION ORDERS */}
-        {mainTab === "orders" && (
-          <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
-            {/* Filter Toolbar */}
-            <div className="px-6 py-3 bg-white border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 shrink-0">
-              <div className="flex items-center space-x-2 text-xs">
-                {["ALL", "QUEUED", "COMPLETED", "DELIVERED"].map((st) => (
-                  <button
-                    key={st}
-                    onClick={() => setFilterStatus(st)}
-                    className={`px-3 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${
-                      filterStatus === st
-                        ? "bg-slate-900 text-white border-slate-900"
-                        : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"
-                    }`}
-                  >
-                    {st === "ALL" ? `All (${orders.length})` : st}
-                  </button>
-                ))}
-              </div>
-
-              <div className="relative w-64">
-                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  placeholder="Search orders..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full pl-8 pr-3 py-1 text-xs border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
-              </div>
+        {/* Unified Orders Table */}
+        <div className="flex-1 overflow-y-auto p-4 sm:p-6">
+          {filteredJobs.length === 0 ? (
+            <div className="bg-white rounded-xl border border-slate-200 p-12 text-center text-slate-500">
+              <ShoppingBag className="w-8 h-8 text-slate-300 mx-auto mb-2" />
+              <span className="text-xs font-semibold block">No orders here yet</span>
+              <p className="text-[11px] text-slate-400 mt-1">
+                New 3D printing and PCB quote requests appear here automatically.
+              </p>
             </div>
-
-            {/* Orders Table */}
-            <div className="flex-1 overflow-y-auto p-4 sm:p-6">
-              {filteredOrders.length === 0 ? (
-                <div className="bg-white rounded-xl border border-slate-200 p-12 text-center text-slate-500">
-                  <ShoppingBag className="w-8 h-8 text-slate-300 mx-auto mb-2" />
-                  <span className="text-xs font-semibold">No matching production orders</span>
-                </div>
-              ) : (
-                <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto shadow-sm">
-                  <table className="w-full min-w-[900px] text-left text-xs">
-                    <thead className="bg-slate-50 text-slate-600 uppercase text-[10px] tracking-wider border-b border-slate-200 font-bold">
-                      <tr>
-                        <th className="py-3 px-4">Order # & Type</th>
-                        <th className="py-3 px-4">Customer</th>
-                        <th className="py-3 px-4">Job Item</th>
-                        <th className="py-3 px-4">Payment Information</th>
-                        <th className="py-3 px-4 text-center">Status</th>
-                        <th className="py-3 px-4 text-center">Production Actions</th>
-                        <th className="py-3 px-4 text-right">Technical Review</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {filteredOrders.map((order) => {
-                        const total = parseFloat(order.total_amount_lkr) || 0;
-                        const paid = parseFloat(order.paid_amount_lkr || "0") || 0;
-                        const balance = Math.max(0, total - paid);
-                        const isPCB = order.order_type === "PCB_PRINTING";
-
-                        return (
-                          <tr key={order.id} className="hover:bg-slate-50/80 transition">
-                            <td className="py-3 px-4">
-                              <span className="font-mono font-bold text-slate-900 block">
-                                {order.order_number}
-                              </span>
-                              <span className={`inline-block px-1.5 py-0.5 rounded text-[10px] font-bold mt-0.5 ${
-                                isPCB
-                                  ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                                  : "bg-blue-50 text-blue-700 border border-blue-200"
-                              }`}>
-                                {isPCB ? "PCB CNC Milling" : "3D Printing"}
-                              </span>
-                            </td>
-
-                            <td className="py-3 px-4">
-                              <span className="font-bold text-slate-900 block">{order.customer_name}</span>
-                              <span className="text-[10px] text-slate-400 block">{order.customer_phone || order.customer_email || "No contact"}</span>
-                            </td>
-
-                            <td className="py-3 px-4">
-                              <span className="truncate block max-w-[180px] font-medium text-slate-800">
-                                {order.items[0]?.title || "Custom Job"}
-                              </span>
-                              <span className="text-[10px] text-slate-500">
-                                Qty: {order.items[0]?.quantity || 1} • {order.items[0]?.material || "Standard"}
-                              </span>
-                            </td>
-
-                            {/* Payment Information */}
-                            <td className="py-3 px-4">
-                              <div className="space-y-1">
-                                <div className="flex items-center space-x-2">
-                                  <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                                    order.payment_status === "PAID"
-                                      ? "bg-emerald-100 text-emerald-800 border border-emerald-200"
-                                      : order.payment_status === "PARTIALLY_PAID"
-                                      ? "bg-amber-100 text-amber-800 border border-amber-200"
-                                      : "bg-rose-100 text-rose-800 border border-rose-200"
-                                  }`}>
-                                    {order.payment_status}
-                                  </span>
-                                  {order.payment_status !== "PAID" && total > 0 && (
-                                    <button
-                                      type="button"
-                                      onClick={() => openPaymentModal(order, balance)}
-                                      className="px-2 py-0.5 bg-blue-600 hover:bg-blue-500 text-white rounded text-[10px] font-bold cursor-pointer"
-                                    >
-                                      Record Payment
-                                    </button>
-                                  )}
-                                  {total <= 0 && (
-                                    <span className="text-[10px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded">
-                                      Set final price first
-                                    </span>
-                                  )}
-                                </div>
-
-                                <div className="text-[11px] font-mono">
-                                  <span className="text-slate-500">Total: </span>
-                                  <strong className="text-slate-900">{formatLKR(total.toFixed(2))}</strong>
-                                  <span className="mx-1 text-slate-300">|</span>
-                                  <span className="text-slate-500">Paid: </span>
-                                  <span className="text-emerald-700 font-semibold">{formatLKR(paid.toFixed(2))}</span>
-                                  {balance > 0 && (
-                                    <>
-                                      <span className="mx-1 text-slate-300">|</span>
-                                      <span className="text-slate-500">Due: </span>
-                                      <span className="text-rose-700 font-bold">{formatLKR(balance.toFixed(2))}</span>
-                                    </>
-                                  )}
-                                </div>
-
-                                {order.payment_collected_by && (
-                                  <div className="text-[10px] text-slate-500">
-                                    Collector: <strong className="text-slate-800">{order.payment_collected_by}</strong> ({order.payment_method || "Cash"})
-                                    {order.paid_at && (
-                                      <span className="text-slate-400 ml-1">
-                                        • {new Date(order.paid_at).toLocaleDateString()}
-                                      </span>
-                                    )}
-                                  </div>
-                                )}
-                              </div>
-                            </td>
-
-                            {/* Status */}
-                            <td className="py-3 px-4 text-center">
-                              <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                                order.status === "COMPLETED"
-                                  ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
-                                  : order.status === "DELIVERED"
-                                  ? "bg-slate-100 text-slate-700 border border-slate-200"
-                                  : "bg-amber-50 text-amber-800 border border-amber-200"
-                              }`}>
-                                {order.status}
-                              </span>
-                            </td>
-
-                            {/* Button-Based Production Actions */}
-                            <td className="py-3 px-4 text-center">
-                              <div className="flex items-center justify-center space-x-1.5">
-                                {order.status === "QUEUED" && (
-                                  <>
-                                    <button
-                                      type="button"
-                                      disabled={updatingId === order.id}
-                                      onClick={() => handleUpdateStatus(order.id, "COMPLETED")}
-                                      className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded text-[10px] font-bold flex items-center space-x-1 shadow-xs transition cursor-pointer"
-                                    >
-                                      <CheckCircle2 className="w-3 h-3" />
-                                      <span>{isPCB ? "Done Milling" : "Done Printing"}</span>
-                                    </button>
-
-                                    <button
-                                      type="button"
-                                      disabled
-                                      className="px-2.5 py-1 bg-slate-100 text-slate-400 rounded text-[10px] font-bold flex items-center space-x-1 cursor-not-allowed border border-slate-200"
-                                      title="Complete production first before delivery"
-                                    >
-                                      <Truck className="w-3 h-3" />
-                                      <span>Delivered</span>
-                                    </button>
-                                  </>
-                                )}
-
-                                {order.status === "COMPLETED" && (
-                                  <button
-                                    type="button"
-                                    disabled={updatingId === order.id}
-                                    onClick={() => handleUpdateStatus(order.id, "DELIVERED")}
-                                    className="px-3 py-1 bg-blue-600 hover:bg-blue-500 text-white rounded text-[10px] font-bold flex items-center space-x-1 shadow-xs transition cursor-pointer"
-                                  >
-                                    <Truck className="w-3 h-3" />
-                                    <span>Delivered</span>
-                                  </button>
-                                )}
-
-                                {order.status === "DELIVERED" && (
-                                  <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded border border-emerald-200 flex items-center space-x-1">
-                                    <Check className="w-3 h-3" />
-                                    <span>Delivered</span>
-                                  </span>
-                                )}
-                              </div>
-                            </td>
-
-                            {/* Review & Price Revision */}
-                            <td className="py-3 px-4 text-right">
-                              <button
-                                type="button"
-                                onClick={() => handleOpenOrderReview(order)}
-                                className="px-2.5 py-1 bg-slate-900 hover:bg-slate-800 text-white rounded text-[10px] font-bold flex items-center space-x-1 ml-auto cursor-pointer"
-                              >
-                                <span>Review & Price</span>
-                                <ArrowRight className="w-3 h-3" />
-                              </button>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* TAB 2: QUOTATIONS & TECHNICAL REVIEW */}
-        {mainTab === "quotations" && (
-          <div className="flex-1 overflow-y-auto p-4 sm:p-6">
-            <div className="mb-4 bg-amber-50 border border-amber-200 rounded-xl p-3 text-amber-900 text-xs flex items-center space-x-2">
-              <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
-              <span>
-                <strong>Note:</strong> Set the final price before issuing an invoice. Discounts apply to orders above Rs. 10,000.
-              </span>
-            </div>
-
+          ) : (
             <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto shadow-sm">
-              <table className="w-full min-w-[820px] text-left text-xs">
+              <table className="w-full min-w-[920px] text-left text-xs">
                 <thead className="bg-slate-50 text-slate-600 uppercase text-[10px] tracking-wider border-b border-slate-200 font-bold">
                   <tr>
-                    <th className="py-3 px-4">Quote #</th>
+                    <th className="py-3 px-4">Order #</th>
                     <th className="py-3 px-4">Customer</th>
-                    <th className="py-3 px-4">Items Requested</th>
-                    <th className="py-3 px-4 text-right">Suggested (Internal)</th>
-                    <th className="py-3 px-4 text-right">Final Price (LKR)</th>
-                    <th className="py-3 px-4 text-center">Status</th>
+                    <th className="py-3 px-4">Item</th>
+                    <th className="py-3 px-4">Amount &amp; Payment</th>
+                    <th className="py-3 px-4 text-center">Stage</th>
                     <th className="py-3 px-4 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {quotations.map((quote) => (
-                    <tr key={quote.id} className="hover:bg-slate-50/80 transition">
-                      <td className="py-3 px-4 font-mono font-bold text-blue-700">
-                        {quote.quotation_number}
-                      </td>
-                      <td className="py-3 px-4">
-                        <strong className="text-slate-900 block">{quote.customer_name}</strong>
-                        <span className="text-[10px] text-slate-400 block">{quote.customer_email || quote.customer_phone || ""}</span>
-                      </td>
-                      <td className="py-3 px-4">
-                        <span className="font-medium text-slate-800 block truncate max-w-[220px]">
-                          {quote.technical_details?.cad_filename || quote.items[0]?.title}
-                        </span>
-                        <span className="text-[10px] text-slate-500 block">
-                          {quote.items[0]?.material || quote.technical_details?.material} · Qty {quote.items[0]?.quantity || 1}
-                          {(quote.technical_details?.filament_grams || quote.items[0]?.filament_grams) &&
-                            ` · ${quote.technical_details?.filament_grams || quote.items[0]?.filament_grams} g`}
-                          {quote.technical_details?.estimated_duration_formatted &&
-                            ` · ${quote.technical_details.estimated_duration_formatted}`}
-                        </span>
-                      </td>
-                      <td className="py-3 px-4 text-right font-mono text-amber-800">
-                        {quote.technical_details?.suggested_price_lkr
-                          ? formatLKR(quote.technical_details.suggested_price_lkr)
-                          : parseFloat(quote.estimated_amount_lkr || "0") > 0
-                          ? formatLKR(quote.estimated_amount_lkr)
-                          : "—"}
-                      </td>
-                      <td className="py-3 px-4 text-right font-mono font-bold text-slate-900">
-                        {quote.final_amount_lkr ? formatLKR(quote.final_amount_lkr) : "—"}
-                      </td>
-                      <td className="py-3 px-4 text-center">
-                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                          quote.status === "INVOICED"
-                            ? "bg-emerald-100 text-emerald-800 border border-emerald-200"
-                            : quote.status === "CONFIRMED"
-                            ? "bg-blue-100 text-blue-800"
-                            : quote.status === "PRICE_REVISED"
-                            ? "bg-amber-100 text-amber-800"
-                            : "bg-slate-100 text-slate-700"
-                        }`}>
-                          {quote.status}
-                        </span>
-                      </td>
-                      <td className="py-3 px-4 text-right space-x-2">
-                        {/* Revise Price Button */}
-                        {quote.status !== "INVOICED" && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setRevisionQuote(quote);
-                              setRevisedAmount(
-                                quote.final_amount_lkr ||
-                                  quote.technical_details?.suggested_price_lkr ||
-                                  (parseFloat(quote.estimated_amount_lkr || "0") > 0 ? quote.estimated_amount_lkr : "")
-                              );
-                              setRevisionNotes(quote.price_revision_notes || "");
-                            }}
-                            className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded font-semibold text-[11px] cursor-pointer"
-                          >
-                            {quote.final_amount_lkr ? "Revise Price" : "Set Final Price"}
-                          </button>
-                        )}
-
-                        {/* Issue Final Invoice */}
-                        {quote.status === "INVOICED" && quote.invoice ? (
-                          <button
-                            type="button"
-                            onClick={() => setViewInvoice(quote.invoice!)}
-                            className="px-2.5 py-1 bg-blue-600 hover:bg-blue-500 text-white rounded font-bold text-[11px] cursor-pointer shadow-xs"
-                          >
-                            View {quote.invoice.invoice_number}
-                          </button>
-                        ) : !quote.final_amount_lkr && parseFloat(quote.total_amount_lkr || "0") <= 0 ? (
-                          <span
-                            className="inline-block px-2 py-1 bg-slate-100 text-slate-500 border border-slate-200 rounded font-semibold text-[10px]"
-                            title="Set the final price before issuing an invoice."
-                          >
-                            Set price first
+                  {filteredJobs.map((job) => {
+                    const badge = stageBadge(job.stage, job.isPCB);
+                    return (
+                      <tr key={job.key} className="hover:bg-slate-50/80 transition">
+                        <td className="py-3 px-4">
+                          <span className="font-mono font-bold text-slate-900 block">
+                            {job.reference}
                           </span>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => handleGenerateInvoice(quote.id)}
-                            className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded font-bold text-[11px] cursor-pointer shadow-xs"
+                          <span
+                            className={`inline-block px-1.5 py-0.5 rounded text-[10px] font-bold mt-0.5 border ${
+                              job.isPCB
+                                ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                : "bg-blue-50 text-blue-700 border-blue-200"
+                            }`}
                           >
-                            Issue Invoice
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        )}
+                            {job.isPCB ? "PCB" : "3D Print"}
+                          </span>
+                        </td>
 
-        {/* TAB 3: OFFICIAL INVOICES */}
-        {mainTab === "invoices" && (
-          <div className="flex-1 overflow-y-auto p-6">
-            <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-sm">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-slate-50 text-slate-600 uppercase text-[10px] tracking-wider border-b border-slate-200 font-bold">
-                  <tr>
-                    <th className="py-3 px-4">Invoice #</th>
-                    <th className="py-3 px-4">Customer</th>
-                    <th className="py-3 px-4">Issue Date</th>
-                    <th className="py-3 px-4">Due Date</th>
-                    <th className="py-3 px-4 text-right">Total Amount (LKR)</th>
-                    <th className="py-3 px-4 text-center">Status</th>
-                    <th className="py-3 px-4 text-right">Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {invoices.map((inv) => (
-                    <tr key={inv.id} className="hover:bg-slate-50/80 transition">
-                      <td className="py-3 px-4 font-mono font-bold text-emerald-700">
-                        {inv.invoice_number}
-                      </td>
-                      <td className="py-3 px-4">
-                        <strong className="text-slate-900 block">{inv.customer_name}</strong>
-                        <span className="text-[10px] text-slate-400 block">{inv.customer_email || ""}</span>
-                      </td>
-                      <td className="py-3 px-4 text-slate-600">
-                        {new Date(inv.issue_date).toLocaleDateString()}
-                      </td>
-                      <td className="py-3 px-4 text-slate-600">
-                        {new Date(inv.due_date).toLocaleDateString()}
-                      </td>
-                      <td className="py-3 px-4 text-right font-mono font-bold text-slate-900">
-                        {formatLKR(inv.total_amount_lkr)}
-                      </td>
-                      <td className="py-3 px-4 text-center">
-                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                          inv.status === "PAID"
-                            ? "bg-emerald-100 text-emerald-800"
-                            : "bg-amber-100 text-amber-800"
-                        }`}>
-                          {inv.status}
-                        </span>
-                      </td>
-                      <td className="py-3 px-4 text-right">
-                        <button
-                          type="button"
-                          onClick={() => setViewInvoice(inv)}
-                          className="px-3 py-1 bg-slate-900 hover:bg-slate-800 text-white rounded text-xs font-bold cursor-pointer"
-                        >
-                          View / Print
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
+                        <td className="py-3 px-4">
+                          <span className="font-bold text-slate-900 block">{job.customerName}</span>
+                          {job.customerContact && (
+                            <span className="text-[10px] text-slate-400 block">{job.customerContact}</span>
+                          )}
+                        </td>
+
+                        <td className="py-3 px-4">
+                          <span className="font-medium text-slate-800 block truncate max-w-[210px]">
+                            {job.itemTitle}
+                          </span>
+                          <span className="text-[10px] text-slate-500 block">{job.itemMeta}</span>
+                        </td>
+
+                        <td className="py-3 px-4">
+                          {job.total > 0 ? (
+                            <div className="space-y-0.5">
+                              <div className="flex items-center gap-2">
+                                <span className="font-mono font-bold text-slate-900">
+                                  {formatLKR(job.total.toFixed(2))}
+                                </span>
+                                {job.invoice && (
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded text-[10px] font-bold border ${
+                                      job.paymentStatus === "PAID"
+                                        ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                        : job.paymentStatus === "PARTIALLY_PAID"
+                                        ? "bg-amber-50 text-amber-700 border-amber-200"
+                                        : "bg-rose-50 text-rose-700 border-rose-200"
+                                    }`}
+                                  >
+                                    {job.paymentStatus === "PARTIALLY_PAID"
+                                      ? "Partial"
+                                      : job.paymentStatus === "PAID"
+                                      ? "Paid"
+                                      : "Unpaid"}
+                                  </span>
+                                )}
+                              </div>
+                              {job.invoice && job.balance > 0 && (
+                                <span className="text-[10px] text-rose-600 font-mono block">
+                                  Due: {formatLKR(job.balance.toFixed(2))}
+                                </span>
+                              )}
+                              {job.paymentCollectedBy && (
+                                <span className="text-[10px] text-slate-400 block">
+                                  Collected by {job.paymentCollectedBy}
+                                </span>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-[11px] text-slate-400 font-medium">
+                              Not priced yet
+                            </span>
+                          )}
+                        </td>
+
+                        <td className="py-3 px-4 text-center">
+                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold border whitespace-nowrap ${badge.cls}`}>
+                            {badge.label}
+                          </span>
+                        </td>
+
+                        <td className="py-3 px-4">
+                          <div className="flex flex-wrap items-center justify-end gap-1.5">
+                            {/* Quote actions */}
+                            {job.quote && !job.invoice && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setRevisionQuote(job.quote!);
+                                  setRevisedAmount(
+                                    job.quote!.final_amount_lkr ||
+                                      job.quote!.technical_details?.suggested_price_lkr ||
+                                      (parseFloat(job.quote!.estimated_amount_lkr || "0") > 0
+                                        ? job.quote!.estimated_amount_lkr
+                                        : "")
+                                  );
+                                  setRevisionNotes(job.quote!.price_revision_notes || "");
+                                }}
+                                className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded text-[11px] font-semibold cursor-pointer"
+                              >
+                                {job.stage === "NEEDS_PRICE" ? "Set Price" : "Revise Price"}
+                              </button>
+                            )}
+
+                            {job.quote && !job.invoice && job.stage === "READY_TO_INVOICE" && (
+                              <>
+                                <a
+                                  href={buildWhatsAppUrl(
+                                    [
+                                      `*VisionCraft Quotation*`,
+                                      `Ref: *${job.reference}*`,
+                                      `Customer: ${job.customerName}`,
+                                      `Item: ${job.itemTitle}`,
+                                      `Details: ${job.itemMeta}`,
+                                      `*Quoted Price: ${formatLKR(job.total.toFixed(2))}*`,
+                                      ...(job.quote.price_revision_notes
+                                        ? [`Notes: ${job.quote.price_revision_notes}`]
+                                        : []),
+                                      ``,
+                                      `Please reply to confirm this quote so we can proceed and issue your invoice.`,
+                                      `Thank you for choosing VisionCraft!`,
+                                    ].join("\n"),
+                                    job.quote.customer_phone || job.customerContact
+                                  )}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="px-2.5 py-1 bg-blue-600 hover:bg-blue-500 text-white rounded text-[11px] font-bold flex items-center gap-1"
+                                >
+                                  <FileText className="w-3 h-3" />
+                                  <span>Send Quote</span>
+                                </a>
+                                <button
+                                  type="button"
+                                  onClick={() => handleGenerateInvoice(job.quote!.id)}
+                                  className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded text-[11px] font-bold cursor-pointer"
+                                >
+                                  Issue Invoice
+                                </button>
+                              </>
+                            )}
+
+                            {/* Order production actions */}
+                            {job.order && job.order.status === "QUEUED" && job.total > 0 && (
+                              <button
+                                type="button"
+                                disabled={updatingId === job.order.id}
+                                onClick={() => handleUpdateStatus(job.order!.id, "COMPLETED")}
+                                className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                              >
+                                <CheckCircle2 className="w-3 h-3" />
+                                <span>{job.isPCB ? "Done Milling" : "Done Printing"}</span>
+                              </button>
+                            )}
+
+                            {job.order && job.order.status === "COMPLETED" && (
+                              <button
+                                type="button"
+                                disabled={updatingId === job.order.id}
+                                onClick={() => handleUpdateStatus(job.order!.id, "DELIVERED")}
+                                className="px-2.5 py-1 bg-blue-600 hover:bg-blue-500 text-white rounded text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                              >
+                                <Truck className="w-3 h-3" />
+                                <span>Delivered</span>
+                              </button>
+                            )}
+
+                            {/* Payment action */}
+                            {job.order && job.order.payment_status !== "PAID" && job.total > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => openPaymentModal(job.order!, job.balance)}
+                                className="px-2.5 py-1 bg-blue-600 hover:bg-blue-500 text-white rounded text-[11px] font-bold cursor-pointer"
+                              >
+                                Pay
+                              </button>
+                            )}
+
+                            {/* Invoice PDF / WhatsApp action */}
+                            {job.invoice && (
+                              <button
+                                type="button"
+                                onClick={() => setViewInvoice(job.invoice!)}
+                                className="px-2.5 py-1 bg-slate-900 hover:bg-slate-700 text-white rounded text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                              >
+                                <Receipt className="w-3 h-3" />
+                                <span>Invoice</span>
+                              </button>
+                            )}
+
+                            {/* Details / Review drawer for orders */}
+                            {job.order && (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenOrderReview(job.order!)}
+                                className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded text-[11px] font-semibold cursor-pointer"
+                              >
+                                Details
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
       {/* Modal: Price Revision */}

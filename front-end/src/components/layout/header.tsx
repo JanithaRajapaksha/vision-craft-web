@@ -20,8 +20,6 @@ import {
   ShoppingBag,
   FileText,
   Server,
-  Globe,
-  UserCheck,
   Wallet,
 } from "lucide-react";
 import { SystemResourcesModal } from "@/components/system/system-resources-modal";
@@ -59,14 +57,14 @@ interface HeaderProps {
   onPartnerChange?: (partner: string) => void;
 }
 
+const SHOW_SYSTEM_HEALTH = false;
+
 const FOUNDER_NAV_ITEMS = [
   { name: "Accounts", href: "/admin", icon: Wallet },
-  { name: "Orders & Quotes", href: "/orders", icon: ShoppingBag },
+  { name: "Orders", href: "/orders", icon: ShoppingBag },
   { name: "3D Printing", href: "/3d-printing", icon: Layers },
   { name: "PCB Printing", href: "/engineering", icon: Cpu },
-  { name: "System Health", href: "/system", icon: Server },
-  { name: "Customer Portal", href: "/portal", icon: UserCheck },
-  { name: "Public Site", href: "/", icon: Globe },
+  ...(SHOW_SYSTEM_HEALTH ? [{ name: "System Health", href: "/system", icon: Server }] : []),
 ];
 
 export function Header({ currentPartner }: HeaderProps) {
@@ -139,9 +137,11 @@ export function Header({ currentPartner }: HeaderProps) {
         }
       };
 
-      fetchQuickStats();
+      if (SHOW_SYSTEM_HEALTH) {
+        fetchQuickStats();
+        statsTimer = setInterval(fetchQuickStats, 10000);
+      }
       fetchNotifications();
-      statsTimer = setInterval(fetchQuickStats, 10000);
       notifTimer = setInterval(fetchNotifications, 30000);
     }
 
@@ -357,22 +357,24 @@ export function Header({ currentPartner }: HeaderProps) {
               {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
             </button>
 
-            <Link href="/admin" className="md:hidden font-bold text-sm tracking-tight text-slate-900 shrink-0">
+            <Link href="/" className="md:hidden font-bold text-sm tracking-tight text-slate-900 shrink-0">
               VisionCraft
             </Link>
 
-            {/* Live System Resource Pill (founders only) */}
-            <button
-              type="button"
-              onClick={() => setIsResourceModalOpen(true)}
-              className="hidden sm:flex items-center space-x-2 text-xs font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 px-3 py-1.5 rounded-full border border-slate-200 transition-colors cursor-pointer"
-              title="Inspect live CPU and RAM usage"
-            >
-              <Activity className="w-3.5 h-3.5 text-blue-600" />
-              <span className="font-mono text-[11px] font-semibold text-slate-700">
-                {quickStats ? `CPU ${quickStats.cpu}% · RAM ${quickStats.ram} MB` : "System status"}
-              </span>
-            </button>
+            {/* Live System Resource Pill (hidden when SHOW_SYSTEM_HEALTH is false) */}
+            {SHOW_SYSTEM_HEALTH && (
+              <button
+                type="button"
+                onClick={() => setIsResourceModalOpen(true)}
+                className="hidden sm:flex items-center space-x-2 text-xs font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 px-3 py-1.5 rounded-full border border-slate-200 transition-colors cursor-pointer"
+                title="Inspect live CPU and RAM usage"
+              >
+                <Activity className="w-3.5 h-3.5 text-blue-600" />
+                <span className="font-mono text-[11px] font-semibold text-slate-700">
+                  {quickStats ? `CPU ${quickStats.cpu}% · RAM ${quickStats.ram} MB` : "System status"}
+                </span>
+              </button>
+            )}
           </div>
 
           <div className="flex items-center space-x-2 shrink-0">
@@ -455,7 +457,7 @@ export function Header({ currentPartner }: HeaderProps) {
                       onClick={() => setIsNotifOpen(false)}
                       className="text-[11px] font-semibold text-blue-600 hover:underline"
                     >
-                      View all orders &amp; quotes
+                      View all orders
                     </Link>
                   </div>
                 </div>
@@ -504,22 +506,16 @@ export function Header({ currentPartner }: HeaderProps) {
                       <Wallet className="w-4 h-4 text-slate-400" />
                       <span>Accounts</span>
                     </Link>
-                    <Link
-                      href="/portal"
-                      onClick={() => setIsProfileDropdownOpen(false)}
-                      className="flex items-center space-x-2.5 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                    >
-                      <User className="w-4 h-4 text-slate-400" />
-                      <span>Customer Portal</span>
-                    </Link>
-                    <Link
-                      href="/system"
-                      onClick={() => setIsProfileDropdownOpen(false)}
-                      className="flex items-center space-x-2.5 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                    >
-                      <Server className="w-4 h-4 text-slate-400" />
-                      <span>System Health</span>
-                    </Link>
+                    {SHOW_SYSTEM_HEALTH && (
+                      <Link
+                        href="/system"
+                        onClick={() => setIsProfileDropdownOpen(false)}
+                        className="flex items-center space-x-2.5 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                      >
+                        <Server className="w-4 h-4 text-slate-400" />
+                        <span>System Health</span>
+                      </Link>
+                    )}
                   </div>
 
                   <div className="border-t border-slate-100 pt-1 mt-1">
