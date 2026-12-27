@@ -7,7 +7,7 @@ import { buildWhatsAppUrl } from "@/lib/whatsapp";
  */
 export async function generateInvoicePdfBlob(element: HTMLElement): Promise<Blob> {
   const canvas = await html2canvas(element, {
-    scale: 2,
+    scale: 1.5,
     useCORS: true,
     backgroundColor: "#ffffff",
     logging: false,
@@ -59,6 +59,82 @@ export function downloadBlob(blob: Blob, filename: string): void {
 }
 
 /**
+ * Shares ONLY an already-generated PDF Blob via native Web Share API synchronously
+ * within the user's tap gesture. Falls back to downloading the PDF (no extra tab opened).
+ */
+export async function sharePdfFileOnly(options: {
+  pdfBlob: Blob;
+  filename: string;
+  title: string;
+}): Promise<"shared" | "downloaded"> {
+  const { pdfBlob, filename, title } = options;
+  const pdfFile = new File([pdfBlob], filename, { type: "application/pdf" });
+
+  if (
+    typeof navigator !== "undefined" &&
+    typeof navigator.share === "function" &&
+    typeof navigator.canShare === "function" &&
+    navigator.canShare({ files: [pdfFile] })
+  ) {
+    try {
+      await navigator.share({
+        title,
+        files: [pdfFile],
+      });
+      return "shared";
+    } catch (err: any) {
+      if (err && err.name === "AbortError") {
+        return "shared";
+      }
+    }
+  }
+
+  downloadBlob(pdfBlob, filename);
+  return "downloaded";
+}
+
+/**
+ * Shares an ALREADY-GENERATED PDF Blob via native Web Share API synchronously
+ * within the user's tap gesture (prevents NotAllowedError on iOS Safari & Android Chrome).
+ */
+export async function sharePdfBlobToWhatsApp(options: {
+  pdfBlob: Blob;
+  filename: string;
+  title: string;
+  message: string;
+  phone?: string | null;
+}): Promise<"shared" | "fallback"> {
+  const { pdfBlob, filename, title, message, phone } = options;
+  const pdfFile = new File([pdfBlob], filename, { type: "application/pdf" });
+
+  if (
+    typeof navigator !== "undefined" &&
+    typeof navigator.share === "function" &&
+    typeof navigator.canShare === "function" &&
+    navigator.canShare({ files: [pdfFile] })
+  ) {
+    try {
+      await navigator.share({
+        title,
+        text: message,
+        files: [pdfFile],
+      });
+      return "shared";
+    } catch (err: any) {
+      if (err && err.name === "AbortError") {
+        return "shared";
+      }
+      // Fall through to download + wa.me
+    }
+  }
+
+  downloadBlob(pdfBlob, filename);
+  const waUrl = buildWhatsAppUrl(message, phone);
+  window.open(waUrl, "_blank", "noopener,noreferrer");
+  return "fallback";
+}
+
+/**
  * Shares the A4 PDF + message via native Web Share API (works with WhatsApp on mobile/supported browsers).
  * Falls back to downloading the PDF and opening WhatsApp Web/App with the pre-filled message.
  */
@@ -72,34 +148,11 @@ export async function sendInvoiceToWhatsApp(options: {
   const { element, invoiceNumber, message, phone, documentTitle = "Invoice" } = options;
   const filename = `${invoiceNumber}.pdf`;
   const pdfBlob = await generateInvoicePdfBlob(element);
-  const pdfFile = new File([pdfBlob], filename, { type: "application/pdf" });
-
-  // Try native file sharing (attaches the actual PDF to WhatsApp on supported devices)
-  if (
-    typeof navigator !== "undefined" &&
-    typeof navigator.share === "function" &&
-    typeof navigator.canShare === "function" &&
-    navigator.canShare({ files: [pdfFile] })
-  ) {
-    try {
-      await navigator.share({
-        title: `VisionCraft ${documentTitle} ${invoiceNumber}`,
-        text: message,
-        files: [pdfFile],
-      });
-      return "shared";
-    } catch (err: any) {
-      // User cancelled share sheet — don't trigger fallback download/popup
-      if (err && err.name === "AbortError") {
-        return "shared";
-      }
-      // Otherwise fall through to download + wa.me
-    }
-  }
-
-  // Fallback: download the A4 PDF and open WhatsApp chat with the summary message
-  downloadBlob(pdfBlob, filename);
-  const waUrl = buildWhatsAppUrl(message, phone);
-  window.open(waUrl, "_blank", "noopener,noreferrer");
-  return "fallback";
+  return sharePdfBlobToWhatsApp({
+    pdfBlob,
+    filename,
+    title: `VisionCraft ${documentTitle} ${invoiceNumber}`,
+    message,
+    phone,
+  });
 }

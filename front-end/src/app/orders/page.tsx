@@ -8,7 +8,11 @@ import { Sidebar } from "@/components/layout/sidebar";
 import { Header } from "@/components/layout/header";
 import { formatLKR } from "@/lib/utils";
 import { buildWhatsAppUrl } from "@/lib/whatsapp";
-import { downloadBlob, generateInvoicePdfBlob, sendInvoiceToWhatsApp } from "@/lib/invoice-pdf";
+import {
+  downloadBlob,
+  generateInvoicePdfBlob,
+  sharePdfFileOnly,
+} from "@/lib/invoice-pdf";
 import { getStoredUser, getStoredToken, isFounder, AuthUser } from "@/lib/auth";
 import {
   ShoppingBag,
@@ -194,6 +198,38 @@ export default function OrdersPage() {
   const invoiceSheetRef = useRef<HTMLDivElement | null>(null);
   const [invoicePdfBusy, setInvoicePdfBusy] = useState(false);
   const [invoiceShareHint, setInvoiceShareHint] = useState<string | null>(null);
+  const [readyInvoicePdf, setReadyInvoicePdf] = useState<Blob | null>(null);
+
+  // Pre-generate Invoice PDF on modal open so mobile Share PDF fires inside the tap gesture
+  useEffect(() => {
+    if (!viewInvoice) {
+      setReadyInvoicePdf(null);
+      return;
+    }
+    let cancelled = false;
+    setReadyInvoicePdf(null);
+    setInvoicePdfBusy(true);
+    const timer = setTimeout(async () => {
+      if (!invoiceSheetRef.current || cancelled) {
+        if (!cancelled) setInvoicePdfBusy(false);
+        return;
+      }
+      try {
+        const blob = await generateInvoicePdfBlob(invoiceSheetRef.current);
+        if (!cancelled) setReadyInvoicePdf(blob);
+      } catch (err: any) {
+        if (!cancelled) {
+          setInvoiceShareHint("Could not pre-generate PDF preview: " + (err?.message || "Unknown error"));
+        }
+      } finally {
+        if (!cancelled) setInvoicePdfBusy(false);
+      }
+    }, 250);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [viewInvoice]);
 
   // Quotation PDF Preview & WhatsApp Send Modal
   const [viewQuote, setViewQuote] = useState<{
@@ -208,6 +244,39 @@ export default function OrdersPage() {
   const quoteSheetRef = useRef<HTMLDivElement | null>(null);
   const [quotePdfBusy, setQuotePdfBusy] = useState(false);
   const [quoteShareHint, setQuoteShareHint] = useState<string | null>(null);
+  const [readyQuotePdf, setReadyQuotePdf] = useState<Blob | null>(null);
+
+  // Pre-generate Quotation PDF on modal open so mobile navigator.share() & window.open()
+  // execute synchronously inside the user's tap gesture (fixes iOS Safari / Android Chrome blocks).
+  useEffect(() => {
+    if (!viewQuote) {
+      setReadyQuotePdf(null);
+      return;
+    }
+    let cancelled = false;
+    setReadyQuotePdf(null);
+    setQuotePdfBusy(true);
+    const timer = setTimeout(async () => {
+      if (!quoteSheetRef.current || cancelled) {
+        if (!cancelled) setQuotePdfBusy(false);
+        return;
+      }
+      try {
+        const blob = await generateInvoicePdfBlob(quoteSheetRef.current);
+        if (!cancelled) setReadyQuotePdf(blob);
+      } catch (err: any) {
+        if (!cancelled) {
+          setQuoteShareHint("Could not pre-generate PDF preview: " + (err?.message || "Unknown error"));
+        }
+      } finally {
+        if (!cancelled) setQuotePdfBusy(false);
+      }
+    }, 250);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [viewQuote]);
 
   // Issue Final Invoice Modal (with discount support for orders > Rs. 10,000)
   const [issueInvoiceTarget, setIssueInvoiceTarget] = useState<{
@@ -1467,13 +1536,17 @@ export default function OrdersPage() {
                       disabled={quotePdfBusy}
                       onClick={async () => {
                         if (!quoteSheetRef.current) return;
-                        setQuotePdfBusy(true);
                         setQuoteShareHint(null);
                         try {
-                          const blob = await generateInvoicePdfBlob(quoteSheetRef.current);
+                          let blob = readyQuotePdf;
+                          if (!blob) {
+                            setQuotePdfBusy(true);
+                            blob = await generateInvoicePdfBlob(quoteSheetRef.current);
+                            setReadyQuotePdf(blob);
+                          }
                           downloadBlob(blob, `${viewQuote.reference}.pdf`);
                         } catch (err: any) {
-                          alert("Could not generate PDF: " + (err?.message || "Unknown error"));
+                          setQuoteShareHint("Could not generate PDF: " + (err?.message || "Unknown error"));
                         } finally {
                           setQuotePdfBusy(false);
                         }
@@ -1481,63 +1554,48 @@ export default function OrdersPage() {
                       className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-bold transition flex items-center space-x-1.5 cursor-pointer disabled:opacity-50"
                     >
                       <Download className="w-3.5 h-3.5" />
-                      <span>{quotePdfBusy ? "Generating..." : "Download PDF"}</span>
+                      <span>{quotePdfBusy && !readyQuotePdf ? "Preparing PDF..." : "Download PDF"}</span>
                     </button>
-                    <button
-                      type="button"
-                      disabled={quotePdfBusy}
-                      onClick={async () => {
-                        if (!quoteSheetRef.current) return;
-                        setQuotePdfBusy(true);
-                        setQuoteShareHint(null);
-                        try {
-                          const blob = await generateInvoicePdfBlob(quoteSheetRef.current);
-                          const filename = `${viewQuote.reference}.pdf`;
-                          downloadBlob(blob, filename);
-                          const waUrl = buildWhatsAppUrl(quoteMessage, viewQuote.customerContact);
-                          window.open(waUrl, "_blank", "noopener,noreferrer");
-                          setQuoteShareHint(
-                            `Downloaded ${filename} and opened ${viewQuote.customerName}'s WhatsApp chat — attach/drop the PDF into the chat and send.`
-                          );
-                        } catch (err: any) {
-                          alert("Could not prepare WhatsApp PDF: " + (err?.message || "Unknown error"));
-                        } finally {
-                          setQuotePdfBusy(false);
-                        }
-                      }}
-                      className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold transition flex items-center space-x-1.5 cursor-pointer disabled:opacity-50"
+                    <a
+                      href={buildWhatsAppUrl(quoteMessage, viewQuote.customerContact)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() =>
+                        setQuoteShareHint(
+                          `Opened ${viewQuote.customerName}'s WhatsApp chat — after sending the message, tap "Share PDF" to send ${viewQuote.reference}.pdf.`
+                        )
+                      }
+                      className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold transition flex items-center space-x-1.5"
                     >
-                      <span>{quotePdfBusy ? "Preparing PDF..." : "Send to Customer WhatsApp (PDF)"}</span>
-                    </button>
+                      <span>Send Quote Message</span>
+                    </a>
                     <button
                       type="button"
-                      disabled={quotePdfBusy}
+                      disabled={quotePdfBusy && !readyQuotePdf}
                       onClick={async () => {
-                        if (!quoteSheetRef.current) return;
-                        setQuotePdfBusy(true);
                         setQuoteShareHint(null);
+                        if (!readyQuotePdf) {
+                          setQuoteShareHint("PDF is still preparing — wait a second and tap Share PDF again.");
+                          return;
+                        }
                         try {
-                          const result = await sendInvoiceToWhatsApp({
-                            element: quoteSheetRef.current,
-                            invoiceNumber: viewQuote.reference,
-                            message: quoteMessage,
-                            phone: viewQuote.customerContact,
-                            documentTitle: "Quotation",
+                          const result = await sharePdfFileOnly({
+                            pdfBlob: readyQuotePdf,
+                            filename: `${viewQuote.reference}.pdf`,
+                            title: `VisionCraft Quotation ${viewQuote.reference}`,
                           });
-                          if (result === "fallback") {
+                          if (result === "downloaded") {
                             setQuoteShareHint(
-                              `Downloaded ${viewQuote.reference}.pdf and opened WhatsApp — please attach the PDF file to your message.`
+                              `Downloaded ${viewQuote.reference}.pdf — attach/drop it into ${viewQuote.customerName}'s WhatsApp chat.`
                             );
                           }
                         } catch (err: any) {
-                          alert("Could not share PDF: " + (err?.message || "Unknown error"));
-                        } finally {
-                          setQuotePdfBusy(false);
+                          setQuoteShareHint("Could not share PDF: " + (err?.message || "Unknown error"));
                         }
                       }}
-                      className="px-3 py-2 border border-emerald-300 text-emerald-800 hover:bg-emerald-50 rounded-lg text-xs font-semibold transition cursor-pointer disabled:opacity-50"
+                      className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs font-bold transition flex items-center space-x-1.5 cursor-pointer disabled:opacity-50"
                     >
-                      Share Sheet (Mobile)
+                      <span>{quotePdfBusy && !readyQuotePdf ? "Preparing PDF..." : "Share PDF"}</span>
                     </button>
                   </div>
                   <button
@@ -1766,16 +1824,20 @@ export default function OrdersPage() {
                     </button>
                     <button
                       type="button"
-                      disabled={invoicePdfBusy}
+                      disabled={invoicePdfBusy && !readyInvoicePdf}
                       onClick={async () => {
                         if (!invoiceSheetRef.current) return;
-                        setInvoicePdfBusy(true);
                         setInvoiceShareHint(null);
                         try {
-                          const blob = await generateInvoicePdfBlob(invoiceSheetRef.current);
+                          let blob = readyInvoicePdf;
+                          if (!blob) {
+                            setInvoicePdfBusy(true);
+                            blob = await generateInvoicePdfBlob(invoiceSheetRef.current);
+                            setReadyInvoicePdf(blob);
+                          }
                           downloadBlob(blob, `${viewInvoice.invoice_number}.pdf`);
                         } catch (err: any) {
-                          alert("Could not generate PDF: " + (err?.message || "Unknown error"));
+                          setInvoiceShareHint("Could not generate PDF: " + (err?.message || "Unknown error"));
                         } finally {
                           setInvoicePdfBusy(false);
                         }
@@ -1783,14 +1845,11 @@ export default function OrdersPage() {
                       className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-bold transition flex items-center space-x-1.5 cursor-pointer disabled:opacity-50"
                     >
                       <Download className="w-3.5 h-3.5" />
-                      <span>{invoicePdfBusy ? "Generating..." : "Download PDF"}</span>
+                      <span>{invoicePdfBusy && !readyInvoicePdf ? "Preparing PDF..." : "Download PDF"}</span>
                     </button>
-                    <button
-                      type="button"
-                      disabled={invoicePdfBusy}
-                      onClick={async () => {
-                        if (!invoiceSheetRef.current) return;
-                        const message = [
+                    <a
+                      href={buildWhatsAppUrl(
+                        [
                           `*VisionCraft Pro Forma Invoice*`,
                           `Invoice No: *${viewInvoice.invoice_number}*`,
                           `Date: ${issueDateStr}`,
@@ -1807,30 +1866,47 @@ export default function OrdersPage() {
                           `Commercial Bank - Wadduwa (Branch Code: 146)`,
                           ``,
                           `THANK YOU FOR YOUR BUSINESS!`,
-                        ].join("\n");
-                        setInvoicePdfBusy(true);
+                        ].join("\n"),
+                        viewInvoice.customer_phone
+                      )}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() =>
+                        setInvoiceShareHint(
+                          `Opened ${viewInvoice.customer_name}'s WhatsApp chat — after sending the message, tap "Share PDF" to send ${viewInvoice.invoice_number}.pdf.`
+                        )
+                      }
+                      className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold transition flex items-center space-x-1.5"
+                    >
+                      <span>Send Invoice Message</span>
+                    </a>
+                    <button
+                      type="button"
+                      disabled={invoicePdfBusy && !readyInvoicePdf}
+                      onClick={async () => {
                         setInvoiceShareHint(null);
+                        if (!readyInvoicePdf) {
+                          setInvoiceShareHint("PDF is still preparing — wait a second and tap Share PDF again.");
+                          return;
+                        }
                         try {
-                          const result = await sendInvoiceToWhatsApp({
-                            element: invoiceSheetRef.current,
-                            invoiceNumber: viewInvoice.invoice_number,
-                            message,
-                            phone: viewInvoice.customer_phone,
+                          const result = await sharePdfFileOnly({
+                            pdfBlob: readyInvoicePdf,
+                            filename: `${viewInvoice.invoice_number}.pdf`,
+                            title: `VisionCraft Invoice ${viewInvoice.invoice_number}`,
                           });
-                          if (result === "fallback") {
+                          if (result === "downloaded") {
                             setInvoiceShareHint(
-                              `Downloaded ${viewInvoice.invoice_number}.pdf and opened WhatsApp — please attach the PDF file to your message.`
+                              `Downloaded ${viewInvoice.invoice_number}.pdf — attach/drop it into ${viewInvoice.customer_name}'s WhatsApp chat.`
                             );
                           }
                         } catch (err: any) {
-                          alert("Could not prepare WhatsApp PDF: " + (err?.message || "Unknown error"));
-                        } finally {
-                          setInvoicePdfBusy(false);
+                          setInvoiceShareHint("Could not share PDF: " + (err?.message || "Unknown error"));
                         }
                       }}
-                      className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold transition flex items-center space-x-1.5 cursor-pointer disabled:opacity-50"
+                      className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs font-bold transition flex items-center space-x-1.5 cursor-pointer disabled:opacity-50"
                     >
-                      <span>{invoicePdfBusy ? "Preparing PDF..." : "Send to WhatsApp (PDF)"}</span>
+                      <span>{invoicePdfBusy && !readyInvoicePdf ? "Preparing PDF..." : "Share PDF"}</span>
                     </button>
                   </div>
                   <button
