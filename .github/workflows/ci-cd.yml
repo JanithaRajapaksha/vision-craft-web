@@ -108,6 +108,6 @@ jobs:
             docker compose -f docker-compose.prod.yml pull backend frontend
             docker compose -f docker-compose.prod.yml up -d --no-build
             sleep 10
-            curl -fsS http://127.0.0.1/api/v1/health
+            curl -fsS http://127.0.0.1:3000/api/v1/health
             echo ""
             docker image prune -f
