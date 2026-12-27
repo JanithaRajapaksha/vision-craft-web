@@ -5,6 +5,7 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 env:
   REGISTRY: ghcr.io
@@ -13,14 +14,51 @@ env:
   ORCA_SLICER_IMAGE: ghcr.io/janitharajapaksha/vision-craft-orca-slicer
 
 jobs:
+  changes:
+    name: Detect Changed Services
+    runs-on: ubuntu-latest
+    outputs:
+      backend: ${{ steps.filter.outputs.backend }}
+      frontend: ${{ steps.filter.outputs.frontend }}
+      orca_slicer: ${{ steps.filter.outputs.orca_slicer }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check changed paths
+        id: filter
+        if: github.event_name != 'workflow_dispatch'
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            backend:
+              - 'back-end/**'
+            frontend:
+              - 'front-end/**'
+            orca_slicer:
+              - 'orca-slicer/**'
+
+      - name: Force all on manual dispatch
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          echo "backend=true" >> "$GITHUB_OUTPUT"
+          echo "frontend=true" >> "$GITHUB_OUTPUT"
+          echo "orca_slicer=true" >> "$GITHUB_OUTPUT"
+
   ci:
     name: Typecheck & Syntax Check
+    needs: changes
+    if: |
+      needs.changes.outputs.backend == 'true' ||
+      needs.changes.outputs.frontend == 'true' ||
+      needs.changes.outputs.orca_slicer == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Setup Node.js 20
+        if: needs.changes.outputs.frontend == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: "20"
@@ -28,28 +66,34 @@ jobs:
           cache-dependency-path: front-end/package-lock.json
 
       - name: Install frontend dependencies & typecheck
+        if: needs.changes.outputs.frontend == 'true'
         working-directory: front-end
         run: |
           npm ci
           npx tsc --noEmit
 
       - name: Setup Python 3.10
+        if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.orca_slicer == 'true'
         uses: actions/setup-python@v5
         with:
           python-version: "3.10"
 
       - name: Backend Python syntax check
+        if: needs.changes.outputs.backend == 'true'
         working-directory: back-end
         run: python -m compileall -q app
 
       - name: OrcaSlicer API Python syntax check
+        if: needs.changes.outputs.orca_slicer == 'true'
         working-directory: orca-slicer
         run: python -m compileall -q app
 
   build-and-push:
-    name: Build & Push Docker Images (GHCR)
-    needs: ci
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    name: Build & Push Changed Docker Images
+    needs: [changes, ci]
+    if: |
+      (github.event_name == 'push' && github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') &&
+      (needs.changes.outputs.backend == 'true' || needs.changes.outputs.frontend == 'true' || needs.changes.outputs.orca_slicer == 'true')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -69,6 +113,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build and push backend image
+        if: needs.changes.outputs.backend == 'true'
         uses: docker/build-push-action@v6
         with:
           context: ./back-end
@@ -81,6 +126,7 @@ jobs:
           cache-to: type=gha,scope=backend,mode=max
 
       - name: Build and push frontend image
+        if: needs.changes.outputs.frontend == 'true'
         uses: docker/build-push-action@v6
         with:
           context: ./front-end
@@ -95,6 +141,7 @@ jobs:
           cache-to: type=gha,scope=frontend,mode=max
 
       - name: Build and push OrcaSlicer API image
+        if: needs.changes.outputs.orca_slicer == 'true'
         uses: docker/build-push-action@v6
         with:
           context: ./orca-slicer
@@ -108,9 +155,16 @@ jobs:
 
   deploy:
     name: Deploy to Azure VM
-    needs: build-and-push
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [changes, build-and-push]
+    if: |
+      always() &&
+      (github.event_name == 'push' && github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') &&
+      needs.build-and-push.result == 'success'
     runs-on: ubuntu-latest
+    env:
+      BACKEND_CHANGED: ${{ needs.changes.outputs.backend }}
+      FRONTEND_CHANGED: ${{ needs.changes.outputs.frontend }}
+      ORCA_CHANGED: ${{ needs.changes.outputs.orca_slicer }}
     steps:
       - name: Deploy over SSH
         uses: appleboy/ssh-action@v1.2.0
@@ -118,11 +172,22 @@ jobs:
           host: ${{ secrets.VM_HOST }}
           username: ${{ secrets.VM_USER }}
           key: ${{ secrets.VM_SSH_KEY }}
+          envs: BACKEND_CHANGED,FRONTEND_CHANGED,ORCA_CHANGED
           script: |
             set -euo pipefail
             cd /opt/visioncraft
             git pull origin main
-            docker compose -f docker-compose.prod.yml pull backend frontend orca_slicer
+
+            SERVICES=""
+            [ "${BACKEND_CHANGED:-false}" = "true" ] && SERVICES="$SERVICES backend"
+            [ "${FRONTEND_CHANGED:-false}" = "true" ] && SERVICES="$SERVICES frontend"
+            [ "${ORCA_CHANGED:-false}" = "true" ] && SERVICES="$SERVICES orca_slicer"
+
+            if [ -n "$SERVICES" ]; then
+              echo "Pulling changed services:$SERVICES"
+              docker compose -f docker-compose.prod.yml pull $SERVICES
+            fi
+
             docker compose -f docker-compose.prod.yml up -d --no-build
             sleep 10
             curl -fsS http://127.0.0.1:3000/api/v1/health
