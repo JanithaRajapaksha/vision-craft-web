@@ -43,6 +43,10 @@ class Settings(BaseSettings):
     # 3D Slicer Engine
     PRUSA_SLICER_PATH: str = "/usr/bin/prusa-slicer"
     ORCA_SLICER_PATH: str = "/usr/bin/orca-slicer"
+    ORCA_API_URL: Optional[str] = None  # e.g. http://host.docker.internal:8091
+    ORCA_API_TIMEOUT_SECONDS: int = 120
+    ORCA_API_MAX_FILE_BYTES: int = 8 * 1024 * 1024  # 8 MB guard for 400 MB container
+    ORCA_API_MAX_TRIANGLES: int = 100_000  # triangle count guard for 400 MB container
     SLICER_DEFAULT_ENGINE: str = "PRUSA_SLICER"
     SLICER_TIMEOUT_SECONDS: int = 120
 

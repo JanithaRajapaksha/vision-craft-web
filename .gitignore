@@ -71,3 +71,4 @@ celerybeat.pid
 *.swo
 
 lalitha_web/
+benchmark-app/

@@ -1,9 +1,12 @@
 """3D Printing API Router for STL Slicing and Price Estimation."""
 import hashlib
+import logging
+import math
 import uuid
 import struct
 from decimal import Decimal
 from typing import Annotated, List, Optional
+import httpx
 from fastapi import APIRouter, Depends, File, Form, UploadFile, HTTPException, status
 from fastapi.responses import Response, PlainTextResponse
 from sqlalchemy import select, desc
@@ -21,10 +24,99 @@ from app.modules.printing_3d.schemas import (
     SlicingJobPublicListItem,
     SlicingJobListItem,
 )
+from app.config import settings
 from app.modules.printing_3d.stl_engine import STLEngine
 from app.modules.printing_3d.pricing_engine import calculate_fdm_price, DEFAULT_RATE_PER_GRAM_LKR
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/3d-printing", tags=["FDM 3D Printing & STL Slicing"])
+
+
+_MANUAL_QUOTE_MESSAGE = (
+    "This 3D model is too large or complex for instant automated estimation. "
+    "Please request a manual quote and our team will get back to you shortly."
+)
+
+
+def _raise_manual_quote_required(reason: str) -> None:
+    logger.warning("Manual quote required: %s", reason)
+    raise HTTPException(
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        detail={
+            "code": "MANUAL_QUOTE_REQUIRED",
+            "message": _MANUAL_QUOTE_MESSAGE,
+        },
+    )
+
+
+async def _slice_via_orca_api(
+    *,
+    file_bytes: bytes,
+    filename: str,
+    mesh_meta: dict,
+    layer_height: float,
+    infill_percentage: int,
+    material: str,
+    support_enabled: bool,
+) -> Optional[dict]:
+    """Call external OrcaSlicer estimate API if configured.
+
+    Raises HTTP 422 (MANUAL_QUOTE_REQUIRED) if the file exceeds safe memory guards
+    or if OrcaSlicer fails/times out/OOMs, so customers never receive inaccurate fallback quotes.
+    """
+    if not settings.ORCA_API_URL:
+        return None
+    if len(file_bytes) > settings.ORCA_API_MAX_FILE_BYTES:
+        _raise_manual_quote_required(
+            f"{filename} size {len(file_bytes)} bytes > {settings.ORCA_API_MAX_FILE_BYTES} limit"
+        )
+    tri_count = int(mesh_meta.get("triangle_count") or 0)
+    if tri_count > settings.ORCA_API_MAX_TRIANGLES:
+        _raise_manual_quote_required(
+            f"{filename} triangles {tri_count} > {settings.ORCA_API_MAX_TRIANGLES} limit"
+        )
+
+    url = f"{settings.ORCA_API_URL.rstrip('/')}/estimate"
+    lh = 0.10 if abs(float(layer_height) - 0.10) < 0.05 else 0.20
+    try:
+        async with httpx.AsyncClient(timeout=settings.ORCA_API_TIMEOUT_SECONDS) as client:
+            resp = await client.post(
+                url,
+                files={"file": (filename, file_bytes, "application/octet-stream")},
+                data={
+                    "infill": f"{int(infill_percentage)}%",
+                    "layer_height": str(lh),
+                    "walls": "2",
+                    "supports": "true" if support_enabled else "false",
+                    "auto_orient": "true",
+                },
+            )
+            resp.raise_for_status()
+            data = resp.json()
+    except Exception as exc:
+        _raise_manual_quote_required(f"OrcaSlicer API failed for {filename}: {exc}")
+
+    weight_g = float(data["weight_g"])
+    support_g = float(data.get("support_weight_g") or 0.0)
+    length_mm = float(data.get("filament_length_mm") or 0.0)
+    duration_s = int(round(float(data.get("print_time_s") or 0.0)))
+    density = 1.24
+    layer_count = int(data["layer_count"]) if data.get("layer_count") else max(
+        1, int(math.ceil(mesh_meta.get("dim_z_mm", lh) / lh))
+    )
+    return {
+        "layer_count": layer_count,
+        "layer_height_mm": lh,
+        "infill_percentage": infill_percentage,
+        "material": material or "PLA+",
+        "filament_grams": Decimal(str(round(weight_g, 2))),
+        "filament_length_mm": Decimal(str(round(length_mm, 1))),
+        "estimated_duration_seconds": duration_s,
+        "plastic_volume_cm3": round(weight_g / density, 3),
+        "support_volume_cm3": round(support_g / density, 3),
+        "support_grams": Decimal(str(round(support_g, 2))),
+        "has_supports": support_g > 0.0,
+    }
 
 
 def _is_founder_or_staff(user: Optional[User]) -> bool:
@@ -127,7 +219,13 @@ async def upload_and_slice_stl(
     stored_path = f"cad_models/{file_id}_{file.filename}"
     await storage.save(stored_path, file_bytes)
 
-    # 1. Parse STL geometry (Dimensions, Volume, Surface Area)
+    # 1. Fast pre-check when OrcaSlicer API is enabled (avoid parsing huge STLs needlessly)
+    if settings.ORCA_API_URL and len(file_bytes) > settings.ORCA_API_MAX_FILE_BYTES:
+        _raise_manual_quote_required(
+            f"{file.filename} size {len(file_bytes)} bytes > {settings.ORCA_API_MAX_FILE_BYTES} limit"
+        )
+
+    # 2. Parse STL geometry (Dimensions, Volume, Surface Area)
     try:
         geometry = STLEngine.parse_stl(file_bytes)
     except Exception as e:
@@ -136,14 +234,24 @@ async def upload_and_slice_stl(
             detail=f"Failed to parse 3D mesh: {str(e)}",
         )
 
-    # 2. Slice Model with FDM Kinematics
-    telemetry = STLEngine.slice_model(
+    # 2. Slice Model (prefer OrcaSlicer API if configured, fall back to STLEngine)
+    telemetry = await _slice_via_orca_api(
+        file_bytes=file_bytes,
+        filename=file.filename,
         mesh_meta=geometry,
-        layer_height_mm=layer_height,
+        layer_height=layer_height,
         infill_percentage=infill_percentage,
         material=material,
         support_enabled=support_enabled,
     )
+    if telemetry is None:
+        telemetry = STLEngine.slice_model(
+            mesh_meta=geometry,
+            layer_height_mm=layer_height,
+            infill_percentage=infill_percentage,
+            material=material,
+            support_enabled=support_enabled,
+        )
 
     # 3. Calculate internal suggested price (stored for founders only; hidden from customers)
     pricing = calculate_fdm_price(

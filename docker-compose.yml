@@ -31,6 +31,17 @@ services:
       timeout: 5s
       retries: 5
 
+  orca_slicer:
+    build:
+      context: ./orca-slicer
+      dockerfile: Dockerfile
+    container_name: visioncraft_orca_slicer
+    restart: unless-stopped
+    mem_limit: 400m
+    memswap_limit: 400m
+    ports:
+      - "8091:8090"
+
   backend:
     build:
       context: ./back-end
@@ -45,6 +56,7 @@ services:
       STORAGE_PROVIDER: local
       STORAGE_LOCAL_ROOT: /app/storage_data
       USE_SHARED_EVENTS_LEDGER: "true"
+      ORCA_API_URL: http://orca_slicer:8090
     ports:
       - "8000:8000"
     volumes:
@@ -69,6 +81,7 @@ services:
       STORAGE_PROVIDER: local
       STORAGE_LOCAL_ROOT: /app/storage_data
       USE_SHARED_EVENTS_LEDGER: "true"
+      ORCA_API_URL: http://orca_slicer:8090
     volumes:
       - storage_data:/app/storage_data
     depends_on:

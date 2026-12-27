@@ -1,0 +1,9 @@
+.venv/
+results/
+test_models/
+tests/
+__pycache__/
+*.pyc
+.pytest_cache/
+benchmark_settings.json
+app/ui/

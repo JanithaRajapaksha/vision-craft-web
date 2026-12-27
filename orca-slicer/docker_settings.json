@@ -1,0 +1,27 @@
+{
+  "results_dir": "/app/results",
+  "db_path": "/app/results/benchmark_history.sqlite",
+  "green_max_pct": 3.0,
+  "yellow_max_pct": 7.0,
+  "timeout_s": 180.0,
+  "orca": {
+    "executable": "/opt/orcaslicer/orca-slicer",
+    "printer_profile": "/app/profiles/e3v3plus_machine.json",
+    "filament_profile": "/app/profiles/e3v3plus_filament.json",
+    "process_profile": "/app/profiles/e3v3plus_process.json",
+    "printer_preset_name": "",
+    "filament_preset_name": "",
+    "process_preset_name": "",
+    "datadir": ""
+  },
+  "prusa": {
+    "executable": "",
+    "printer_profile": "",
+    "filament_profile": "",
+    "process_profile": "",
+    "printer_preset_name": "",
+    "filament_preset_name": "",
+    "process_preset_name": "",
+    "datadir": ""
+  }
+}

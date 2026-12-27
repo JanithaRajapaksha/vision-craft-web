@@ -137,6 +137,7 @@ export default function SlicingStudioPage() {
   const [slicingResult, setSlicingResult] = useState<SlicingResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [manualQuoteRequired, setManualQuoteRequired] = useState(false);
 
   // Commercial States
   const [isQuoteModalOpen, setIsQuoteModalOpen] = useState(false);
@@ -178,6 +179,7 @@ export default function SlicingStudioPage() {
     setSelectedFile(file);
     setPreviewUrl(null);
     setErrorMessage(null);
+    setManualQuoteRequired(false);
   };
 
   // Handle STL File Selection via file input
@@ -219,6 +221,7 @@ export default function SlicingStudioPage() {
 
     setLoading(true);
     setErrorMessage(null);
+    setManualQuoteRequired(false);
 
     try {
       let token = await getAuthToken();
@@ -239,12 +242,22 @@ export default function SlicingStudioPage() {
 
       if (!res.ok) {
         let errorMsg = `Server error (${res.status})`;
+        let isManualQuote = false;
         try {
           const err = await res.json();
-          errorMsg = err.detail || errorMsg;
+          if (err && typeof err.detail === "object" && err.detail !== null) {
+            isManualQuote = err.detail.code === "MANUAL_QUOTE_REQUIRED";
+            errorMsg = err.detail.message || errorMsg;
+          } else {
+            errorMsg = err.detail || errorMsg;
+          }
         } catch {
           const text = await res.text();
           if (text) errorMsg = text;
+        }
+        if (isManualQuote) {
+          setSlicingResult(null);
+          setManualQuoteRequired(true);
         }
         throw new Error(errorMsg);
       }
@@ -262,6 +275,7 @@ export default function SlicingStudioPage() {
   const handleTestSampleCube = async () => {
     setLoading(true);
     setErrorMessage(null);
+    setManualQuoteRequired(false);
 
     try {
       let token = await getAuthToken();
@@ -278,12 +292,22 @@ export default function SlicingStudioPage() {
 
       if (!res.ok) {
         let errorMsg = `Server error (${res.status})`;
+        let isManualQuote = false;
         try {
           const err = await res.json();
-          errorMsg = err.detail || errorMsg;
+          if (err && typeof err.detail === "object" && err.detail !== null) {
+            isManualQuote = err.detail.code === "MANUAL_QUOTE_REQUIRED";
+            errorMsg = err.detail.message || errorMsg;
+          } else {
+            errorMsg = err.detail || errorMsg;
+          }
         } catch {
           const text = await res.text();
           if (text) errorMsg = text;
+        }
+        if (isManualQuote) {
+          setSlicingResult(null);
+          setManualQuoteRequired(true);
         }
         throw new Error(errorMsg);
       }
@@ -462,9 +486,34 @@ _VisionCraft Engineering Solutions, Colombo, Sri Lanka_`;
         </div>
 
         {errorMessage && (
-          <div className="mx-4 mt-2.5 p-2.5 bg-rose-50 border border-rose-200 text-rose-800 rounded-lg text-xs font-medium flex items-center space-x-2 shrink-0">
-            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
-            <span>{errorMessage}</span>
+          <div
+            className={`mx-4 mt-2.5 p-3 rounded-lg text-xs font-medium flex flex-wrap items-center justify-between gap-2 shrink-0 border ${
+              manualQuoteRequired
+                ? "bg-amber-50 border-amber-300 text-amber-900"
+                : "bg-rose-50 border-rose-200 text-rose-800"
+            }`}
+          >
+            <div className="flex items-center space-x-2">
+              <AlertCircle
+                className={`w-4 h-4 shrink-0 ${
+                  manualQuoteRequired ? "text-amber-600" : "text-rose-600"
+                }`}
+              />
+              <span>{errorMessage}</span>
+            </div>
+            {manualQuoteRequired && (
+              <a
+                href={buildWhatsAppUrl(
+                  BUSINESS_WHATSAPP_NUMBER,
+                  `Hi VisionCraft! I'd like to request a manual 3D printing quote for "${selectedFile?.name || "my STL model"}" (${layerHeight} mm, ${infillPercentage}% infill, ${material}). The file is too large for instant estimation.`
+                )}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-3 py-1.5 bg-amber-600 hover:bg-amber-500 text-white font-bold rounded-md text-[11px] shrink-0 transition-colors"
+              >
+                Request Manual Quote
+              </a>
+            )}
           </div>
         )}
 
