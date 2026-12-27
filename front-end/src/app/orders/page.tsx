@@ -195,6 +195,20 @@ export default function OrdersPage() {
   const [invoicePdfBusy, setInvoicePdfBusy] = useState(false);
   const [invoiceShareHint, setInvoiceShareHint] = useState<string | null>(null);
 
+  // Quotation PDF Preview & WhatsApp Send Modal
+  const [viewQuote, setViewQuote] = useState<{
+    quote: Quotation;
+    reference: string;
+    customerName: string;
+    customerContact: string;
+    itemTitle: string;
+    itemMeta: string;
+    total: number;
+  } | null>(null);
+  const quoteSheetRef = useRef<HTMLDivElement | null>(null);
+  const [quotePdfBusy, setQuotePdfBusy] = useState(false);
+  const [quoteShareHint, setQuoteShareHint] = useState<string | null>(null);
+
   // Issue Final Invoice Modal (with discount support for orders > Rs. 10,000)
   const [issueInvoiceTarget, setIssueInvoiceTarget] = useState<{
     type: "order" | "quotation";
@@ -949,31 +963,25 @@ export default function OrdersPage() {
 
                             {job.quote && !job.invoice && job.stage === "READY_TO_INVOICE" && (
                               <>
-                                <a
-                                  href={buildWhatsAppUrl(
-                                    [
-                                      `*VisionCraft Quotation*`,
-                                      `Ref: *${job.reference}*`,
-                                      `Customer: ${job.customerName}`,
-                                      `Item: ${job.itemTitle}`,
-                                      `Details: ${job.itemMeta}`,
-                                      `*Quoted Price: ${formatLKR(job.total.toFixed(2))}*`,
-                                      ...(job.quote.price_revision_notes
-                                        ? [`Notes: ${job.quote.price_revision_notes}`]
-                                        : []),
-                                      ``,
-                                      `Please reply to confirm this quote so we can proceed and issue your invoice.`,
-                                      `Thank you for choosing VisionCraft!`,
-                                    ].join("\n"),
-                                    job.quote.customer_phone || job.customerContact
-                                  )}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="px-2.5 py-1 bg-blue-600 hover:bg-blue-500 text-white rounded text-[11px] font-bold flex items-center gap-1"
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setQuoteShareHint(null);
+                                    setViewQuote({
+                                      quote: job.quote!,
+                                      reference: job.reference,
+                                      customerName: job.customerName,
+                                      customerContact: job.quote!.customer_phone || job.customerContact,
+                                      itemTitle: job.itemTitle,
+                                      itemMeta: job.itemMeta,
+                                      total: job.total,
+                                    });
+                                  }}
+                                  className="px-2.5 py-1 bg-blue-600 hover:bg-blue-500 text-white rounded text-[11px] font-bold flex items-center gap-1 cursor-pointer"
                                 >
                                   <FileText className="w-3 h-3" />
-                                  <span>Send Quote</span>
-                                </a>
+                                  <span>Send Quote (PDF)</span>
+                                </button>
                                 <button
                                   type="button"
                                   onClick={() => handleGenerateInvoice(job.quote!.id)}
@@ -1252,6 +1260,272 @@ export default function OrdersPage() {
                   </button>
                 </div>
               </form>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Modal: Send Official Quotation PDF */}
+      {viewQuote && (() => {
+        const q = viewQuote.quote;
+        const issueDateStr = new Date(q.created_at || Date.now()).toISOString().slice(0, 10);
+        const validUntilStr = q.valid_until
+          ? new Date(q.valid_until).toISOString().slice(0, 10)
+          : null;
+        const quoteItems =
+          q.items && q.items.length > 0
+            ? q.items.map((it) => {
+                const qty = Math.max(1, it.quantity || 1);
+                const unit = qty > 0 ? viewQuote.total / qty : viewQuote.total;
+                return {
+                  description: `${it.title}${it.material ? ` (${it.material})` : ""}${viewQuote.itemMeta ? ` — ${viewQuote.itemMeta}` : ""}`,
+                  quantity: qty,
+                  unitPrice: formatLKR(unit.toFixed(2)),
+                  total: formatLKR(viewQuote.total.toFixed(2)),
+                };
+              })
+            : [
+                {
+                  description: `${viewQuote.itemTitle}${viewQuote.itemMeta ? ` — ${viewQuote.itemMeta}` : ""}`,
+                  quantity: 1,
+                  unitPrice: formatLKR(viewQuote.total.toFixed(2)),
+                  total: formatLKR(viewQuote.total.toFixed(2)),
+                },
+              ];
+        const quoteMessage = [
+          `*VisionCraft Quotation*`,
+          `Ref: *${viewQuote.reference}*`,
+          `Customer: ${viewQuote.customerName}`,
+          `Item: ${viewQuote.itemTitle}`,
+          `Details: ${viewQuote.itemMeta}`,
+          `*Quoted Price: ${formatLKR(viewQuote.total.toFixed(2))}*`,
+          ...(validUntilStr ? [`Valid Until: ${validUntilStr}`] : []),
+          ...(q.price_revision_notes ? [`Notes: ${q.price_revision_notes}`] : []),
+          ``,
+          `Please reply to confirm this quote so we can proceed and issue your invoice.`,
+          `Thank you for choosing VisionCraft!`,
+        ].join("\n");
+
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/70 backdrop-blur-sm p-4 animate-in fade-in">
+            <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-[230mm] overflow-hidden flex flex-col max-h-[92vh]">
+              <div className="bg-slate-900 px-6 py-4 text-white flex items-center justify-between shrink-0 print:hidden">
+                <h3 className="text-sm font-bold">Official Quotation: {viewQuote.reference}</h3>
+                <button
+                  onClick={() => {
+                    setViewQuote(null);
+                    setQuoteShareHint(null);
+                  }}
+                  className="text-slate-400 hover:text-white cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="p-4 sm:p-6 overflow-y-auto bg-slate-100">
+                <div
+                  ref={quoteSheetRef}
+                  className="invoice-print-sheet w-full max-w-[210mm] min-h-[297mm] mx-auto border-2 border-slate-800 p-8 sm:p-10 text-xs text-slate-900 bg-white shadow-sm flex flex-col justify-between"
+                >
+                  <div className="space-y-6">
+                    {/* Top Header */}
+                    <div className="flex flex-col sm:flex-row justify-between items-start gap-4">
+                      <div className="flex flex-col">
+                        <Image
+                          src="/logo.png"
+                          alt="VisionCraft"
+                          width={175}
+                          height={84}
+                          className="object-contain"
+                        />
+                      </div>
+
+                      <div className="sm:text-right space-y-1">
+                        <h2 className="text-2xl sm:text-3xl font-normal tracking-wide text-slate-950">
+                          QUOTATION
+                        </h2>
+                        <p className="text-sm font-medium text-slate-800">Date: {issueDateStr}</p>
+                        {validUntilStr && (
+                          <p className="text-xs font-medium text-slate-600">Valid Until: {validUntilStr}</p>
+                        )}
+                        <p className="text-sm font-semibold text-slate-900">
+                          QUOTE REF: <span className="font-mono">{viewQuote.reference}</span>
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Company & Customer Address */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 pt-1">
+                      <div className="space-y-1 font-bold text-slate-900 leading-relaxed">
+                        <p>Vision Craft,</p>
+                        <p>De mels&apos; Road,</p>
+                        <p>Moratuwa, 10400</p>
+                        <p>(+94) 75 433 9117 / (+94) 75 258 5027</p>
+                        <p>
+                          <a
+                            href="mailto:vcgraphicsofficial@gmail.com"
+                            className="text-blue-600 underline font-semibold"
+                          >
+                            vcgraphicsofficial@gmail.com
+                          </a>
+                        </p>
+                      </div>
+
+                      <div className="space-y-1">
+                        <p className="font-bold uppercase tracking-wide text-slate-900">
+                          PREPARED FOR
+                        </p>
+                        <p className="font-semibold text-slate-800">{viewQuote.customerName}</p>
+                        {q.customer_phone && <p className="text-slate-700">{q.customer_phone}</p>}
+                        {q.customer_email && <p className="text-slate-700">{q.customer_email}</p>}
+                      </div>
+                    </div>
+
+                    {/* JOB Bar */}
+                    <div className="bg-gradient-to-b from-blue-100 to-blue-200/80 border border-blue-300 px-3 py-1.5 font-bold text-slate-950">
+                      JOB &ndash; {viewQuote.itemTitle}
+                    </div>
+
+                    {/* Line Items Table */}
+                    <div className="border border-blue-300 overflow-hidden">
+                      <table className="w-full text-xs border-collapse">
+                        <thead>
+                          <tr className="border-b border-blue-300 text-slate-950 font-bold">
+                            <th className="py-2 px-3 text-center border-r border-blue-200">DESCRIPTION</th>
+                            <th className="py-2 px-3 text-center border-r border-blue-200 w-24">QUANTITY</th>
+                            <th className="py-2 px-3 text-center border-r border-blue-200 w-36">UNIT PRICE (LKR)</th>
+                            <th className="py-2 px-3 text-center w-32">TOTAL (LKR)</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {quoteItems.map((item, idx) => (
+                            <tr key={idx} className="border-t border-blue-200">
+                              <td className="py-2.5 px-3 border-r border-blue-200 text-slate-800">{item.description}</td>
+                              <td className="py-2.5 px-3 text-center border-r border-blue-200 font-mono">{item.quantity}</td>
+                              <td className="py-2.5 px-3 text-right border-r border-blue-200 font-mono">{item.unitPrice}</td>
+                              <td className="py-2.5 px-3 text-right font-mono font-semibold">{item.total}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    {/* Totals Box */}
+                    <div className="flex justify-end">
+                      <div className="w-full sm:w-[62%] border-2 border-blue-900 px-4 py-3 space-y-2">
+                        <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 text-base font-black text-slate-950">
+                          <span>QUOTED TOTAL</span>
+                          <span>:</span>
+                          <span className="text-right font-mono">{formatLKR(viewQuote.total.toFixed(2))}</span>
+                        </div>
+                        <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 text-xs pt-1 text-slate-800">
+                          <span>Payment Terms</span>
+                          <span>:</span>
+                          <span className="text-right font-medium">50% In Advance on Confirmation</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {q.price_revision_notes && (
+                      <div className="border border-slate-300 bg-slate-50 rounded p-3 text-xs text-slate-700">
+                        <p className="font-bold text-slate-900 mb-1">Notes</p>
+                        <p className="whitespace-pre-line">{q.price_revision_notes}</p>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Footer */}
+                  <div className="space-y-4 pt-10 text-center">
+                    <p className="italic font-bold text-slate-600 tracking-wide">
+                      Please reply to confirm this quotation so we can proceed and issue your invoice.
+                    </p>
+                    <p className="text-[11px] text-slate-500">
+                      This is a quotation, not a tax invoice. Prices remain valid until the date stated above.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="px-6 py-3 bg-slate-50 border-t border-slate-200 flex flex-col gap-2 shrink-0 print:hidden">
+                {quoteShareHint && (
+                  <div className="text-[11px] text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-1.5">
+                    {quoteShareHint}
+                  </div>
+                )}
+                <div className="flex flex-wrap justify-between items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => window.print()}
+                      className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-bold transition flex items-center space-x-1.5 cursor-pointer"
+                    >
+                      <Printer className="w-3.5 h-3.5" />
+                      <span>Print Quotation</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={quotePdfBusy}
+                      onClick={async () => {
+                        if (!quoteSheetRef.current) return;
+                        setQuotePdfBusy(true);
+                        setQuoteShareHint(null);
+                        try {
+                          const blob = await generateInvoicePdfBlob(quoteSheetRef.current);
+                          downloadBlob(blob, `${viewQuote.reference}.pdf`);
+                        } catch (err: any) {
+                          alert("Could not generate PDF: " + (err?.message || "Unknown error"));
+                        } finally {
+                          setQuotePdfBusy(false);
+                        }
+                      }}
+                      className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-bold transition flex items-center space-x-1.5 cursor-pointer disabled:opacity-50"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>{quotePdfBusy ? "Generating..." : "Download PDF"}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={quotePdfBusy}
+                      onClick={async () => {
+                        if (!quoteSheetRef.current) return;
+                        setQuotePdfBusy(true);
+                        setQuoteShareHint(null);
+                        try {
+                          const result = await sendInvoiceToWhatsApp({
+                            element: quoteSheetRef.current,
+                            invoiceNumber: viewQuote.reference,
+                            message: quoteMessage,
+                            phone: viewQuote.customerContact,
+                            documentTitle: "Quotation",
+                          });
+                          if (result === "fallback") {
+                            setQuoteShareHint(
+                              `Downloaded ${viewQuote.reference}.pdf and opened WhatsApp — please attach the PDF file to your message.`
+                            );
+                          }
+                        } catch (err: any) {
+                          alert("Could not prepare WhatsApp PDF: " + (err?.message || "Unknown error"));
+                        } finally {
+                          setQuotePdfBusy(false);
+                        }
+                      }}
+                      className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold transition flex items-center space-x-1.5 cursor-pointer disabled:opacity-50"
+                    >
+                      <span>{quotePdfBusy ? "Preparing PDF..." : "Send to WhatsApp (PDF)"}</span>
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setViewQuote(null);
+                      setQuoteShareHint(null);
+                    }}
+                    className="px-4 py-2 border border-slate-300 text-slate-700 hover:bg-slate-100 rounded-lg text-xs font-bold cursor-pointer"
+                  >
+                    Close
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
         );

@@ -67,8 +67,9 @@ export async function sendInvoiceToWhatsApp(options: {
   invoiceNumber: string;
   message: string;
   phone?: string | null;
+  documentTitle?: string;
 }): Promise<"shared" | "fallback"> {
-  const { element, invoiceNumber, message, phone } = options;
+  const { element, invoiceNumber, message, phone, documentTitle = "Invoice" } = options;
   const filename = `${invoiceNumber}.pdf`;
   const pdfBlob = await generateInvoicePdfBlob(element);
   const pdfFile = new File([pdfBlob], filename, { type: "application/pdf" });
@@ -82,7 +83,7 @@ export async function sendInvoiceToWhatsApp(options: {
   ) {
     try {
       await navigator.share({
-        title: `VisionCraft Invoice ${invoiceNumber}`,
+        title: `VisionCraft ${documentTitle} ${invoiceNumber}`,
         text: message,
         files: [pdfFile],
       });
