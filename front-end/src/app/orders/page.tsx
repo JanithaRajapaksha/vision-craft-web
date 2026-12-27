@@ -1491,6 +1491,32 @@ export default function OrdersPage() {
                         setQuotePdfBusy(true);
                         setQuoteShareHint(null);
                         try {
+                          const blob = await generateInvoicePdfBlob(quoteSheetRef.current);
+                          const filename = `${viewQuote.reference}.pdf`;
+                          downloadBlob(blob, filename);
+                          const waUrl = buildWhatsAppUrl(quoteMessage, viewQuote.customerContact);
+                          window.open(waUrl, "_blank", "noopener,noreferrer");
+                          setQuoteShareHint(
+                            `Downloaded ${filename} and opened ${viewQuote.customerName}'s WhatsApp chat — attach/drop the PDF into the chat and send.`
+                          );
+                        } catch (err: any) {
+                          alert("Could not prepare WhatsApp PDF: " + (err?.message || "Unknown error"));
+                        } finally {
+                          setQuotePdfBusy(false);
+                        }
+                      }}
+                      className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold transition flex items-center space-x-1.5 cursor-pointer disabled:opacity-50"
+                    >
+                      <span>{quotePdfBusy ? "Preparing PDF..." : "Send to Customer WhatsApp (PDF)"}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={quotePdfBusy}
+                      onClick={async () => {
+                        if (!quoteSheetRef.current) return;
+                        setQuotePdfBusy(true);
+                        setQuoteShareHint(null);
+                        try {
                           const result = await sendInvoiceToWhatsApp({
                             element: quoteSheetRef.current,
                             invoiceNumber: viewQuote.reference,
@@ -1504,14 +1530,14 @@ export default function OrdersPage() {
                             );
                           }
                         } catch (err: any) {
-                          alert("Could not prepare WhatsApp PDF: " + (err?.message || "Unknown error"));
+                          alert("Could not share PDF: " + (err?.message || "Unknown error"));
                         } finally {
                           setQuotePdfBusy(false);
                         }
                       }}
-                      className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold transition flex items-center space-x-1.5 cursor-pointer disabled:opacity-50"
+                      className="px-3 py-2 border border-emerald-300 text-emerald-800 hover:bg-emerald-50 rounded-lg text-xs font-semibold transition cursor-pointer disabled:opacity-50"
                     >
-                      <span>{quotePdfBusy ? "Preparing PDF..." : "Send to WhatsApp (PDF)"}</span>
+                      Share Sheet (Mobile)
                     </button>
                   </div>
                   <button
