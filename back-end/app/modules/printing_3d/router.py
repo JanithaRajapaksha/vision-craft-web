@@ -2,8 +2,10 @@
 import hashlib
 import logging
 import math
+import re
 import uuid
 import struct
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Annotated, List, Optional
 import httpx
@@ -16,6 +18,7 @@ from app.core.database import get_db
 from app.core.dependencies import get_current_user, get_optional_user
 from app.core.storage import get_storage
 from app.modules.auth.models import User, UserRole
+from app.modules.commercial.models import Order, OrderItem, Quotation, QuotationItem
 from app.modules.printing_3d.models import CadModel, SlicingJob
 from app.modules.printing_3d.schemas import (
     DimensionsMM,
@@ -161,7 +164,7 @@ def _serialize_slice_response(
         "estimated_duration_seconds": telemetry["estimated_duration_seconds"],
         "estimated_duration_formatted": pricing["duration_formatted"],
         "layer_count": telemetry["layer_count"],
-        "gcode_download_url": f"/api/v1/3d-printing/gcode/{slicing_job.id}",
+        "gcode_download_url": None,
         "created_at": slicing_job.created_at,
     }
     if is_staff:
@@ -260,14 +263,8 @@ async def upload_and_slice_stl(
         rate_per_gram=effective_rate,
     )
 
-    # 4. Generate G-Code Preview & Save
-    gcode_str = STLEngine.generate_gcode_preview(
-        filename=file.filename,
-        telemetry=telemetry,
-        dimensions=geometry,
-    )
-    gcode_path = f"gcodes/{file_id}_{file.filename}.gcode"
-    await storage.save(gcode_path, gcode_str.encode("utf-8"))
+    # 4. Skip G-code generation/storage; only estimated weight & time are needed.
+    # (Operators slice models in their own local slicer.)
 
     # 5. Persist to Database
     cad_model = CadModel(
@@ -298,7 +295,7 @@ async def upload_and_slice_stl(
         filament_used_length_mm=telemetry["filament_length_mm"],
         estimated_duration_seconds=telemetry["estimated_duration_seconds"],
         layer_count=telemetry["layer_count"],
-        gcode_file_path=gcode_path,
+        gcode_file_path=None,
         rate_per_gram_lkr=effective_rate,
         calculated_price_lkr=pricing["calculated_price_lkr"],
         pricing_breakdown=pricing,
@@ -389,13 +386,7 @@ async def generate_and_slice_sample_cube(
         duration_seconds=telemetry["estimated_duration_seconds"],
         rate_per_gram=effective_rate,
     )
-    gcode_str = STLEngine.generate_gcode_preview(
-        filename=filename,
-        telemetry=telemetry,
-        dimensions=geometry,
-    )
-    gcode_path = f"gcodes/{file_id}_{filename}.gcode"
-    await storage.save(gcode_path, gcode_str.encode("utf-8"))
+    # Skip G-code generation/storage; only estimated weight & time are needed.
 
     cad_model = CadModel(
         id=file_id,
@@ -425,7 +416,7 @@ async def generate_and_slice_sample_cube(
         filament_used_length_mm=telemetry["filament_length_mm"],
         estimated_duration_seconds=telemetry["estimated_duration_seconds"],
         layer_count=telemetry["layer_count"],
-        gcode_file_path=gcode_path,
+        gcode_file_path=None,
         rate_per_gram_lkr=effective_rate,
         calculated_price_lkr=pricing["calculated_price_lkr"],
         pricing_breakdown=pricing,
@@ -488,12 +479,38 @@ async def list_slicing_jobs(
     return items
 
 
+def _sanitize_filename_part(value: str, fallback: str = "file") -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", (value or "").strip())
+    cleaned = re.sub(r"_+", "_", cleaned).strip("._-")
+    return cleaned or fallback
+
+
+def _build_renamed_stl_filename(
+    original_filename: str,
+    customer_name: Optional[str] = None,
+    timestamp: Optional[datetime] = None,
+) -> str:
+    base = original_filename or "model.stl"
+    stem = re.sub(r"\.stl$", "", base, flags=re.IGNORECASE)
+    safe_stem = _sanitize_filename_part(stem, "model")
+    ts = timestamp or datetime.now(timezone.utc)
+    if ts.tzinfo is None:
+        ts = ts.replace(tzinfo=timezone.utc)
+    ts_str = ts.strftime("%Y%m%d_%H%M%S")
+    if customer_name and customer_name.strip():
+        safe_customer = _sanitize_filename_part(customer_name, "customer")
+        return f"{safe_customer}_{safe_stem}_{ts_str}.stl"
+    return f"{safe_stem}_{ts_str}.stl"
+
+
 @router.get("/models/{cad_model_id}/stl")
 async def get_model_stl(
     cad_model_id: str,
     db: Annotated[AsyncSession, Depends(get_db)],
+    download: bool = False,
+    customer_name: Optional[str] = None,
 ):
-    """Serve the raw .stl binary for interactive WebGL 3D rendering."""
+    """Serve the raw .stl binary for interactive WebGL 3D rendering or attachment download."""
     res = await db.execute(select(CadModel).where(CadModel.id == cad_model_id))
     model = res.scalar_one_or_none()
     if not model or not model.stored_file_path:
@@ -504,10 +521,90 @@ async def get_model_stl(
         raise HTTPException(status_code=404, detail="STL file does not exist in storage.")
 
     content = await storage.read(model.stored_file_path)
+    if download:
+        filename = _build_renamed_stl_filename(
+            original_filename=model.original_filename,
+            customer_name=customer_name,
+            timestamp=model.uploaded_at,
+        )
+        disposition = f'attachment; filename="{filename}"'
+    else:
+        disposition = f'inline; filename="{model.original_filename}"'
     return Response(
         content=content,
         media_type="application/sla",
-        headers={"Content-Disposition": f'inline; filename="{model.original_filename}"'},
+        headers={
+            "Content-Disposition": disposition,
+            "Access-Control-Expose-Headers": "Content-Disposition",
+        },
+    )
+
+
+@router.get("/jobs/{job_id}/stl")
+async def download_job_stl(
+    job_id: str,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(get_current_user)],
+    customer_name: Optional[str] = None,
+):
+    """Download a customer's uploaded STL renamed as {customer}_{filename}_{timestamp}.stl."""
+    if not _is_founder_or_staff(current_user):
+        raise HTTPException(status_code=403, detail="Only founders/staff can download customer STL files.")
+
+    res = await db.execute(
+        select(SlicingJob)
+        .options(selectinload(SlicingJob.cad_model))
+        .where(SlicingJob.id == job_id)
+    )
+    job = res.scalar_one_or_none()
+    if not job or not job.cad_model or not job.cad_model.stored_file_path:
+        raise HTTPException(status_code=404, detail="STL file not found for this slicing job.")
+
+    model = job.cad_model
+    resolved_customer = customer_name.strip() if customer_name and customer_name.strip() else None
+    resolved_ts = model.uploaded_at or job.created_at
+
+    # Automatically resolve customer name & request timestamp from linked order/quotation if not passed
+    if not resolved_customer:
+        ord_res = await db.execute(
+            select(Order.customer_name, Order.created_at)
+            .join(OrderItem, OrderItem.order_id == Order.id)
+            .where(OrderItem.slicing_job_id == job_id)
+            .limit(1)
+        )
+        ord_row = ord_res.first()
+        if ord_row:
+            resolved_customer = ord_row[0]
+            resolved_ts = ord_row[1] or resolved_ts
+        else:
+            qt_res = await db.execute(
+                select(Quotation.customer_name, Quotation.created_at)
+                .join(QuotationItem, QuotationItem.quotation_id == Quotation.id)
+                .where(QuotationItem.slicing_job_id == job_id)
+                .limit(1)
+            )
+            qt_row = qt_res.first()
+            if qt_row:
+                resolved_customer = qt_row[0]
+                resolved_ts = qt_row[1] or resolved_ts
+
+    storage = get_storage()
+    if not await storage.exists(model.stored_file_path):
+        raise HTTPException(status_code=404, detail="STL file does not exist in storage.")
+
+    content = await storage.read(model.stored_file_path)
+    filename = _build_renamed_stl_filename(
+        original_filename=model.original_filename,
+        customer_name=resolved_customer,
+        timestamp=resolved_ts,
+    )
+    return Response(
+        content=content,
+        media_type="application/sla",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Access-Control-Expose-Headers": "Content-Disposition",
+        },
     )
 
 

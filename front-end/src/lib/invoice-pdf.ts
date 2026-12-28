@@ -3,14 +3,49 @@ import { jsPDF } from "jspdf";
 import { buildWhatsAppUrl } from "@/lib/whatsapp";
 
 /**
- * Generates an A4 portrait PDF Blob directly from the rendered invoice DOM element.
+ * Generates an A4 portrait PDF Blob directly from the rendered invoice/quote DOM element.
+ * Always captures at full A4 desktop width (210mm / ~794px at 96dpi) so mobile or narrow
+ * viewports never collapse the document into a narrow label strip.
  */
 export async function generateInvoicePdfBlob(element: HTMLElement): Promise<Blob> {
+  // Exact A4 width in CSS px at 96dpi (210mm / 25.4 * 96 ≈ 793.7px)
+  const A4_WIDTH_PX = 794;
+  const A4_HEIGHT_PX = 1123;
+
   const canvas = await html2canvas(element, {
-    scale: 1.5,
+    scale: 2,
     useCORS: true,
     backgroundColor: "#ffffff",
     logging: false,
+    width: A4_WIDTH_PX,
+    windowWidth: 1024,
+    windowHeight: A4_HEIGHT_PX + 100,
+    onclone: (_clonedDoc, clonedElement) => {
+      // Ensure the cloned sheet renders at true A4 portrait dimensions
+      clonedElement.style.width = `${A4_WIDTH_PX}px`;
+      clonedElement.style.minWidth = `${A4_WIDTH_PX}px`;
+      clonedElement.style.maxWidth = `${A4_WIDTH_PX}px`;
+      clonedElement.style.minHeight = `${A4_HEIGHT_PX}px`;
+      clonedElement.style.margin = "0";
+      clonedElement.style.boxShadow = "none";
+      clonedElement.style.boxSizing = "border-box";
+
+      // Prevent clipped, fixed, centered, or narrow ancestors in the cloned DOM from constraining/shifting the sheet
+      let parent = clonedElement.parentElement;
+      while (parent && parent.tagName !== "HTML") {
+        parent.style.overflow = "visible";
+        parent.style.maxWidth = "none";
+        parent.style.maxHeight = "none";
+        parent.style.width = "auto";
+        parent.style.height = "auto";
+        parent.style.padding = "0";
+        parent.style.margin = "0";
+        parent.style.transform = "none";
+        parent.style.display = "block";
+        parent.style.position = "static";
+        parent = parent.parentElement;
+      }
+    },
   });
 
   const imgData = canvas.toDataURL("image/png");

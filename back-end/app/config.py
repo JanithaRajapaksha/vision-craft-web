@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     SECRET_KEY: str = "visioncraft-secure-secret-key-32-bytes-janitha-lalitha-thakshila-melanka"
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 1440  # 24 hours
+    GOOGLE_CLIENT_ID: Optional[str] = None
 
     # Database
     DATABASE_URL: str = f"sqlite+aiosqlite:///{Path(__file__).resolve().parent.parent}/visioncraft.db"

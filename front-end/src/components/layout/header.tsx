@@ -21,6 +21,7 @@ import {
   FileText,
   Server,
   Wallet,
+  KeyRound,
 } from "lucide-react";
 import { SystemResourcesModal } from "@/components/system/system-resources-modal";
 import { ThemeToggle } from "@/components/theme/theme-toggle";
@@ -505,6 +506,14 @@ export function Header({ currentPartner }: HeaderProps) {
                     >
                       <Wallet className="w-4 h-4 text-slate-400" />
                       <span>Accounts</span>
+                    </Link>
+                    <Link
+                      href="/account"
+                      onClick={() => setIsProfileDropdownOpen(false)}
+                      className="flex items-center space-x-2.5 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                    >
+                      <KeyRound className="w-4 h-4 text-slate-400" />
+                      <span>Password &amp; Security</span>
                     </Link>
                     {SHOW_SYSTEM_HEALTH && (
                       <Link

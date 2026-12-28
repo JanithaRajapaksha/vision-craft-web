@@ -663,7 +663,7 @@ export default function EngineeringPCBPage() {
                     <div className="pt-2 border-t border-slate-800 flex items-end justify-between">
                       <div>
                         <span className="text-[10px] text-amber-300 block uppercase font-bold tracking-wider">
-                          Internal Suggested Price (founders only)
+                          Suggested Price
                         </span>
                         <span className="text-[10px] text-slate-400 font-mono">
                           {analysis.formula_applied}

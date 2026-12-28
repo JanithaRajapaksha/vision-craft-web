@@ -660,14 +660,6 @@ _VisionCraft Engineering Solutions, Colombo, Sri Lanka_`;
                   </div>
                 </div>
 
-                {/* Support Detection */}
-                <div className="pt-0.5">
-                  <div className="p-2 bg-cyan-50/70 border border-cyan-200 rounded-md text-[10px] text-cyan-900 font-medium flex items-center space-x-1.5">
-                    <span className="w-1.5 h-1.5 rounded-full bg-cyan-500 shrink-0"></span>
-                    <span>Automatic Support Detection Enabled</span>
-                  </div>
-                </div>
-
                 <div className="pt-1">
                   <button
                     type="submit"
@@ -717,7 +709,7 @@ _VisionCraft Engineering Solutions, Colombo, Sri Lanka_`;
                   {isFounder(currentUser) && slicingResult.suggested_price_lkr && (
                     <div className="bg-amber-50 border border-amber-200 rounded-lg p-2.5 text-[11px] flex items-center justify-between">
                       <span className="font-semibold text-amber-900">
-                        Internal Suggested Price (founders only)
+                        Suggested Price
                       </span>
                       <span className="font-mono font-bold text-amber-950">
                         {formatLKR(slicingResult.suggested_price_lkr)}

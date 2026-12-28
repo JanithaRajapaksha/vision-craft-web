@@ -86,6 +86,7 @@ interface Order {
 
 interface QuotationItem {
   id: string;
+  slicing_job_id?: string;
   title: string;
   material: string;
   filament_grams?: string;
@@ -687,6 +688,7 @@ export default function OrdersPage() {
     order?: Order;
     quote?: Quotation;
     invoice?: Invoice;
+    slicingJobId?: string;
   };
 
   const unifiedJobs: UnifiedJob[] = [
@@ -725,6 +727,7 @@ export default function OrdersPage() {
         paidAt: o.paid_at,
         order: o,
         invoice: inv,
+        slicingJobId: o.items?.find((it) => it.slicing_job_id)?.slicing_job_id,
       };
     }),
     ...quotations
@@ -777,6 +780,7 @@ export default function OrdersPage() {
           paymentStatus: "UNPAID",
           quote: q,
           invoice: inv,
+          slicingJobId: q.items?.find((it) => it.slicing_job_id)?.slicing_job_id,
         };
       }),
   ].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
@@ -1009,6 +1013,45 @@ export default function OrdersPage() {
 
                         <td className="py-3 px-4">
                           <div className="flex flex-wrap items-center justify-end gap-1.5">
+                            {/* Download Customer STL (renamed with customer, filename, timestamp) */}
+                            {job.slicingJobId && !job.isPCB && (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    const token = getStoredToken();
+                                    const params = new URLSearchParams();
+                                    if (job.customerName) {
+                                      params.set("customer_name", job.customerName);
+                                    }
+                                    const res = await fetch(
+                                      `/api/v1/3d-printing/jobs/${job.slicingJobId}/stl?${params.toString()}`,
+                                      {
+                                        headers: token ? { Authorization: `Bearer ${token}` } : {},
+                                      }
+                                    );
+                                    if (!res.ok) {
+                                      const errText = await res.text();
+                                      throw new Error(errText || "Failed to download STL");
+                                    }
+                                    const cd = res.headers.get("content-disposition") || "";
+                                    const match = cd.match(/filename="([^"]+)"/);
+                                    const fallbackName = `${job.customerName}_${job.itemTitle}.stl`.replace(/[^A-Za-z0-9._-]+/g, "_");
+                                    const filename = match ? match[1] : fallbackName;
+                                    const blob = await res.blob();
+                                    downloadBlob(blob, filename);
+                                  } catch (err: any) {
+                                    alert(err?.message || "Could not download STL file.");
+                                  }
+                                }}
+                                title="Download customer STL (renamed with customer name & timestamp)"
+                                className="px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+                              >
+                                <Download className="w-3 h-3" />
+                                <span>STL</span>
+                              </button>
+                            )}
+
                             {/* Quote actions */}
                             {job.quote && !job.invoice && (
                               <button
@@ -1178,7 +1221,7 @@ export default function OrdersPage() {
                 )}
                 {revisionQuote.technical_details?.suggested_price_lkr && (
                   <div className="flex justify-between pt-1.5 border-t border-slate-200 text-amber-900">
-                    <span className="font-semibold">Suggested Price (founders only)</span>
+                    <span className="font-semibold">Suggested Price</span>
                     <strong className="font-mono">
                       {formatLKR(revisionQuote.technical_details.suggested_price_lkr)}
                     </strong>
@@ -1391,14 +1434,14 @@ export default function OrdersPage() {
                 </button>
               </div>
 
-              <div className="p-4 sm:p-6 overflow-y-auto bg-slate-100">
+              <div className="p-4 sm:p-6 overflow-auto bg-slate-100">
                 <div
                   ref={quoteSheetRef}
-                  className="invoice-print-sheet w-full max-w-[210mm] min-h-[297mm] mx-auto border-2 border-slate-800 p-8 sm:p-10 text-xs text-slate-900 bg-white shadow-sm flex flex-col justify-between"
+                  className="invoice-print-sheet w-[210mm] min-w-[210mm] min-h-[297mm] mx-auto border-2 border-slate-800 p-10 text-xs text-slate-900 bg-white shadow-sm flex flex-col justify-between box-border"
                 >
                   <div className="space-y-6">
                     {/* Top Header */}
-                    <div className="flex flex-col sm:flex-row justify-between items-start gap-4">
+                    <div className="flex flex-row justify-between items-start gap-6">
                       <div className="flex flex-col">
                         <Image
                           src="/logo.png"
@@ -1409,8 +1452,8 @@ export default function OrdersPage() {
                         />
                       </div>
 
-                      <div className="sm:text-right space-y-1">
-                        <h2 className="text-2xl sm:text-3xl font-normal tracking-wide text-slate-950">
+                      <div className="text-right space-y-1">
+                        <h2 className="text-3xl font-normal tracking-wide text-slate-950">
                           QUOTATION
                         </h2>
                         <p className="text-sm font-medium text-slate-800">Date: {issueDateStr}</p>
@@ -1424,7 +1467,7 @@ export default function OrdersPage() {
                     </div>
 
                     {/* Company & Customer Address */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 pt-1">
+                    <div className="grid grid-cols-2 gap-8 pt-1">
                       <div className="space-y-1 font-bold text-slate-900 leading-relaxed">
                         <p>Vision Craft,</p>
                         <p>De mels&apos; Road,</p>
@@ -1481,7 +1524,7 @@ export default function OrdersPage() {
 
                     {/* Totals Box */}
                     <div className="flex justify-end">
-                      <div className="w-full sm:w-[62%] border-2 border-blue-900 px-4 py-3 space-y-2">
+                      <div className="w-[62%] border-2 border-blue-900 px-4 py-3 space-y-2">
                         <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 text-base font-black text-slate-950">
                           <span>QUOTED TOTAL</span>
                           <span>:</span>
@@ -1623,21 +1666,40 @@ export default function OrdersPage() {
         const linkedQuote = viewInvoice.quotation_id
           ? quotations.find((q) => q.id === viewInvoice.quotation_id)
           : undefined;
-        const lineItems: Array<{ description: string; quantity: number; unitPrice: string; total: string }> =
+        const subtotalVal = parseFloat(viewInvoice.subtotal_lkr || "0") || 0;
+        const sourceItems =
           linkedOrder && linkedOrder.items && linkedOrder.items.length > 0
-            ? linkedOrder.items.map((it) => ({
-                description: `${it.title}${it.material ? ` (${it.material})` : ""}`,
-                quantity: it.quantity,
-                unitPrice: formatLKR(it.unit_price_lkr),
-                total: formatLKR(it.total_price_lkr),
-              }))
+            ? linkedOrder.items
             : linkedQuote && linkedQuote.items && linkedQuote.items.length > 0
-            ? linkedQuote.items.map((it) => ({
-                description: `${it.title}${it.material ? ` (${it.material})` : ""}`,
-                quantity: it.quantity,
-                unitPrice: formatLKR(it.unit_price_lkr),
-                total: formatLKR(it.total_price_lkr),
-              }))
+            ? linkedQuote.items
+            : null;
+        const sourceItemsSum = sourceItems
+          ? sourceItems.reduce((sum, it) => sum + (parseFloat(it.total_price_lkr || "0") || 0), 0)
+          : 0;
+        const lineItems: Array<{ description: string; quantity: number; unitPrice: string; total: string }> =
+          sourceItems
+            ? sourceItems.map((it) => {
+                const qty = Math.max(1, it.quantity || 1);
+                let itemTotal = parseFloat(it.total_price_lkr || "0") || 0;
+                let itemUnit = parseFloat(it.unit_price_lkr || "0") || 0;
+
+                // Fallback to invoice subtotal when quote-only items were saved with Rs. 0.00
+                if (sourceItemsSum <= 0 && subtotalVal > 0 && sourceItems.length === 1) {
+                  itemTotal = subtotalVal;
+                  itemUnit = subtotalVal / qty;
+                } else if (itemTotal <= 0 && itemUnit > 0) {
+                  itemTotal = itemUnit * qty;
+                } else if (itemUnit <= 0 && itemTotal > 0) {
+                  itemUnit = itemTotal / qty;
+                }
+
+                return {
+                  description: `${it.title}${it.material ? ` (${it.material})` : ""}`,
+                  quantity: qty,
+                  unitPrice: formatLKR(itemUnit.toFixed(2)),
+                  total: formatLKR(itemTotal.toFixed(2)),
+                };
+              })
             : [
                 {
                   description: viewInvoice.notes || "Prototyping & Manufacturing Services",
@@ -1664,15 +1726,15 @@ export default function OrdersPage() {
                 </button>
               </div>
 
-              <div className="p-4 sm:p-6 overflow-y-auto bg-slate-100">
+              <div className="p-4 sm:p-6 overflow-auto bg-slate-100">
                 {/* Template-matched VisionCraft A4 Invoice Document */}
                 <div
                   ref={invoiceSheetRef}
-                  className="invoice-print-sheet w-full max-w-[210mm] min-h-[297mm] mx-auto border-2 border-slate-800 p-8 sm:p-10 text-xs text-slate-900 bg-white shadow-sm flex flex-col justify-between"
+                  className="invoice-print-sheet w-[210mm] min-w-[210mm] min-h-[297mm] mx-auto border-2 border-slate-800 p-10 text-xs text-slate-900 bg-white shadow-sm flex flex-col justify-between box-border"
                 >
                   <div className="space-y-6">
                   {/* Top Header */}
-                  <div className="flex flex-col sm:flex-row justify-between items-start gap-4">
+                  <div className="flex flex-row justify-between items-start gap-6">
                     <div className="flex flex-col">
                       <Image
                         src="/logo.png"
@@ -1683,8 +1745,8 @@ export default function OrdersPage() {
                       />
                     </div>
 
-                    <div className="sm:text-right space-y-1">
-                      <h2 className="text-2xl sm:text-3xl font-normal tracking-wide text-slate-950">
+                    <div className="text-right space-y-1">
+                      <h2 className="text-3xl font-normal tracking-wide text-slate-950">
                         PRO FORMA INVOICE
                       </h2>
                       <p className="text-sm font-medium text-slate-800">{issueDateStr}</p>
@@ -1695,7 +1757,7 @@ export default function OrdersPage() {
                   </div>
 
                   {/* Company & Delivery Address */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 pt-1">
+                  <div className="grid grid-cols-2 gap-8 pt-1">
                     <div className="space-y-1 font-bold text-slate-900 leading-relaxed">
                       <p>Vision Craft,</p>
                       <p>De mels&apos; Road,</p>
@@ -1756,7 +1818,7 @@ export default function OrdersPage() {
 
                   {/* Totals Box */}
                   <div className="flex justify-end">
-                    <div className="w-full sm:w-[62%] border-2 border-blue-900 px-4 py-3 space-y-2">
+                    <div className="w-[62%] border-2 border-blue-900 px-4 py-3 space-y-2">
                       <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 text-sm">
                         <span className="font-medium text-slate-900">TOTAL (LKR)</span>
                         <span className="font-bold">:</span>
@@ -2152,7 +2214,21 @@ export default function OrdersPage() {
                     <div>
                       <span className="text-slate-500 block">Model Bounding Dimensions:</span>
                       <strong className="font-mono text-slate-900">
-                        {selectedReviewOrder.technical_details?.width_mm || "-"} × {selectedReviewOrder.technical_details?.depth_mm || "-"} × {selectedReviewOrder.technical_details?.height_mm || "-"} mm
+                        {(() => {
+                          const linkedQ = selectedReviewOrder.quotation_id
+                            ? quotations.find((q) => q.id === selectedReviewOrder.quotation_id)
+                            : undefined;
+                          const td = selectedReviewOrder.technical_details || linkedQ?.technical_details || {};
+                          const x = td.dimensions_x_mm ?? td.width_mm ?? linkedQ?.technical_details?.dimensions_x_mm;
+                          const y = td.dimensions_y_mm ?? td.depth_mm ?? linkedQ?.technical_details?.dimensions_y_mm;
+                          const z = td.dimensions_z_mm ?? td.height_mm ?? linkedQ?.technical_details?.dimensions_z_mm;
+                          const fmt = (v: unknown) => {
+                            const n = parseFloat(String(v ?? ""));
+                            if (!Number.isFinite(n) || n <= 0) return "-";
+                            return Number.isInteger(n) ? String(n) : n.toFixed(1).replace(/\.0$/, "");
+                          };
+                          return `${fmt(x)} × ${fmt(y)} × ${fmt(z)} mm`;
+                        })()}
                       </strong>
                     </div>
                     <div>
@@ -2188,7 +2264,7 @@ export default function OrdersPage() {
                   <div>
                     <span className="text-[10px] text-slate-500 uppercase font-bold tracking-wider block">
                       {selectedReviewOrder.technical_details?.suggested_price_lkr
-                        ? "Suggested Price (founders only)"
+                        ? "Suggested Price"
                         : "Estimated Price"}
                     </span>
                     <span className="font-mono font-bold text-slate-600 text-sm">

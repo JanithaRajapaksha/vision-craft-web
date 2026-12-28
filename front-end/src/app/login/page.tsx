@@ -74,9 +74,9 @@ function LoginForm() {
     }
   };
 
-  const handleQuickFounder = (founderEmail: string) => {
-    setEmail(founderEmail);
-    setPassword("Password123!");
+  const handleQuickFounder = (founderUsername: string, founderPassword: string) => {
+    setEmail(founderUsername);
+    setPassword(founderPassword);
   };
 
   return (
@@ -91,18 +91,18 @@ function LoginForm() {
       <form onSubmit={handleLogin} className="space-y-4">
         <div>
           <label className="block text-xs font-medium text-slate-300 mb-1">
-            Email Address
+            Username or Email
           </label>
           <div className="relative rounded-lg shadow-sm">
             <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-slate-500">
-              <Mail className="h-4 w-4" />
+              <User className="h-4 w-4" />
             </div>
             <input
-              type="email"
+              type="text"
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="e.g. name@example.com"
+              placeholder="e.g. JanithaR or name@example.com"
               className="block w-full pl-10 pr-3 py-2.5 bg-slate-950/60 border border-slate-700 rounded-lg text-sm text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition"
             />
           </div>
@@ -163,15 +163,15 @@ function LoginForm() {
         </span>
         <div className="grid grid-cols-2 gap-2">
           {[
-            { name: "Janitha", email: "janitha@visioncraft.lk" },
-            { name: "Lalitha", email: "lalitha@visioncraft.lk" },
-            { name: "Thakshila", email: "thakshila@visioncraft.lk" },
-            { name: "Melanka", email: "melanka@visioncraft.lk" },
+            { name: "Janitha", email: "JanithaR", pass: "Janitha123" },
+            { name: "Lalitha", email: "LalithaR", pass: "Lalitha123" },
+            { name: "Thakshila", email: "ThakshilaK", pass: "Thakshila123" },
+            { name: "Melanka", email: "MelankaW", pass: "Melanka123" },
           ].map((f) => (
             <button
               key={f.email}
               type="button"
-              onClick={() => handleQuickFounder(f.email)}
+              onClick={() => handleQuickFounder(f.email, f.pass)}
               className="py-1 px-2.5 bg-slate-800/70 hover:bg-slate-700/80 border border-slate-700/60 rounded-md text-[11px] text-slate-300 hover:text-white transition text-left flex items-center space-x-1.5 cursor-pointer"
             >
               <ShieldCheck className="w-3 h-3 text-blue-400 shrink-0" />
@@ -182,7 +182,7 @@ function LoginForm() {
 
         <button
           type="button"
-          onClick={() => handleQuickFounder("demo@visioncraft.lk")}
+          onClick={() => handleQuickFounder("demo@visioncraft.lk", "Password123!")}
           className="mt-2 w-full py-1.5 px-2.5 bg-emerald-950/50 hover:bg-emerald-900/60 border border-emerald-700/50 rounded-md text-[11px] text-emerald-300 hover:text-white transition flex items-center justify-center space-x-1.5 cursor-pointer"
         >
           <User className="w-3 h-3 text-emerald-400 shrink-0" />

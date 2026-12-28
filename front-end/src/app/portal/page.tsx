@@ -877,14 +877,14 @@ export default function CustomerPortalPage() {
             </div>
 
             {/* Printable Invoice Body */}
-            <div className="p-4 sm:p-6 overflow-y-auto bg-slate-100">
+            <div className="p-4 sm:p-6 overflow-auto bg-slate-100">
               <div
                 ref={portalInvoiceRef}
-                className="invoice-print-sheet w-full max-w-[210mm] min-h-[297mm] mx-auto border-2 border-slate-800 p-8 sm:p-10 text-xs text-slate-900 bg-white shadow-sm flex flex-col justify-between"
+                className="invoice-print-sheet w-[210mm] min-w-[210mm] min-h-[297mm] mx-auto border-2 border-slate-800 p-10 text-xs text-slate-900 bg-white shadow-sm flex flex-col justify-between box-border"
               >
                 <div className="space-y-6">
                 {/* Top Header */}
-                <div className="flex flex-col sm:flex-row justify-between items-start gap-4">
+                <div className="flex flex-row justify-between items-start gap-6">
                   <div className="flex flex-col">
                     <Image
                       src="/logo.png"
@@ -895,8 +895,8 @@ export default function CustomerPortalPage() {
                     />
                   </div>
 
-                  <div className="sm:text-right space-y-1">
-                    <h2 className="text-2xl sm:text-3xl font-normal tracking-wide text-slate-950">
+                  <div className="text-right space-y-1">
+                    <h2 className="text-3xl font-normal tracking-wide text-slate-950">
                       PRO FORMA INVOICE
                     </h2>
                     <p className="text-sm font-medium text-slate-800">
@@ -909,7 +909,7 @@ export default function CustomerPortalPage() {
                 </div>
 
                 {/* Company & Delivery Address */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 pt-1">
+                <div className="grid grid-cols-2 gap-8 pt-1">
                   <div className="space-y-1 font-bold text-slate-900 leading-relaxed">
                     <p>Vision Craft,</p>
                     <p>De mels&apos; Road,</p>
@@ -974,7 +974,7 @@ export default function CustomerPortalPage() {
 
                 {/* Totals Box */}
                 <div className="flex justify-end">
-                  <div className="w-full sm:w-[62%] border-2 border-blue-900 px-4 py-3 space-y-2">
+                  <div className="w-[62%] border-2 border-blue-900 px-4 py-3 space-y-2">
                     <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 text-base font-black text-slate-950">
                       <span>GRAND TOTAL</span>
                       <span>:</span>
