@@ -54,9 +54,16 @@ export function PublicFooter() {
 
           <div>
             <h2 className="text-xs font-bold uppercase tracking-wider text-slate-200 mb-3">
-              Services
+              <Link href="/services" className="hover:text-white transition">
+                Services
+              </Link>
             </h2>
             <ul className="space-y-2 text-xs">
+              <li>
+                <Link href="/services" className="text-blue-400 hover:text-blue-300 transition font-medium">
+                  View All Services
+                </Link>
+              </li>
               <li>
                 <Link href="/services/3d-printing" className="hover:text-white transition">
                   3D Printing Services

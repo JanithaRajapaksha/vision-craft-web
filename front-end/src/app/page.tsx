@@ -406,7 +406,10 @@ export default function HomePage() {
                   key={svc.title}
                   className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden hover:border-blue-500/60 hover:shadow-xl hover:shadow-blue-600/10 transition-all duration-300 flex flex-col group"
                 >
-                  <div className="relative h-52 w-full overflow-hidden bg-slate-950 border-b border-slate-800">
+                  <Link
+                    href={svc.detailHref}
+                    className="relative h-52 w-full overflow-hidden bg-slate-950 border-b border-slate-800 block"
+                  >
                     <Image
                       src={svc.image}
                       alt={svc.imageAlt}
@@ -418,7 +421,7 @@ export default function HomePage() {
                     <div className="absolute top-3 right-3 bg-slate-950/80 backdrop-blur-md px-2.5 py-1 rounded-md text-[10px] font-bold text-blue-400 border border-slate-700">
                       {svc.tag}
                     </div>
-                  </div>
+                  </Link>
 
                   <div className="p-6 flex-1 flex flex-col justify-between">
                     <div>
@@ -447,22 +450,32 @@ export default function HomePage() {
 
                     <div className="space-y-2">
                       <Link
-                        href={svc.toolHref}
+                        href={svc.detailHref}
                         className="w-full py-2.5 px-4 bg-slate-800 hover:bg-blue-600 text-slate-200 hover:text-white rounded-xl text-xs font-semibold transition flex items-center justify-center space-x-1.5"
                       >
-                        <span>{svc.toolLabel}</span>
+                        <span>{svc.detailLabel}</span>
                         <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
                       </Link>
                       <Link
-                        href={svc.detailHref}
+                        href={svc.toolHref}
                         className="w-full py-1.5 text-center text-[11px] font-medium text-slate-400 hover:text-blue-400 transition block"
                       >
-                        {svc.detailLabel} &rarr;
+                        {svc.toolLabel} &rarr;
                       </Link>
                     </div>
                   </div>
                 </article>
               ))}
+            </div>
+
+            <div className="mt-12 text-center">
+              <Link
+                href="/services"
+                className="inline-flex items-center space-x-2 px-6 py-3 bg-slate-900 hover:bg-slate-800 text-slate-100 border border-slate-700 hover:border-blue-500/60 rounded-xl text-xs sm:text-sm font-semibold transition"
+              >
+                <span>View All Services</span>
+                <ChevronRight className="w-4 h-4 text-blue-400" aria-hidden="true" />
+              </Link>
             </div>
           </div>
         </section>
