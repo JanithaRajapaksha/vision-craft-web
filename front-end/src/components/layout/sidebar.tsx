@@ -22,7 +22,7 @@ const founderNavigation = [
   { name: "Accounts", href: "/admin", icon: Wallet },
   { name: "Orders", href: "/orders", icon: ShoppingBag },
   { name: "3D Printing", href: "/3d-printing", icon: Layers },
-  { name: "PCB Printing", href: "/engineering", icon: Cpu },
+  { name: "PCB Printing", href: "/pcb-printing", icon: Cpu },
   ...(SHOW_SYSTEM_HEALTH ? [{ name: "System Health", href: "/system", icon: Server }] : []),
 ];
 

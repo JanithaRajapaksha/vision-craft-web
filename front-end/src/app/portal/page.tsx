@@ -307,7 +307,7 @@ export default function CustomerPortalPage() {
               <Link href="/3d-printing" className="text-slate-400 hover:text-white px-2.5 py-1.5 rounded-lg transition">
                 3D Printing
               </Link>
-              <Link href="/engineering" className="text-slate-400 hover:text-white px-2.5 py-1.5 rounded-lg transition">
+              <Link href="/pcb-printing" className="text-slate-400 hover:text-white px-2.5 py-1.5 rounded-lg transition">
                 PCB Printing
               </Link>
             </nav>

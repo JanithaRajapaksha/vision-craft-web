@@ -3,11 +3,12 @@ import { JsonLd } from "@/components/seo/json-ld";
 import { absoluteUrl, buildPageMetadata } from "@/lib/seo";
 
 export const metadata: Metadata = buildPageMetadata({
-  title: "PCB Gerber Viewer & Single-Sided PCB Quote Tool",
+  title: "PCB Printing, Gerber Viewer & Quote Tool",
   description:
-    "Upload your Gerber ZIP package to preview copper layers and drill files in 3D and request a single-sided PCB fabrication quote in Sri Lanka.",
-  path: "/engineering",
+    "Upload your Gerber ZIP package to preview copper layers and drill files in 3D and request a single-sided PCB printing quote in Sri Lanka.",
+  path: "/pcb-printing",
   keywords: [
+    "PCB printing Sri Lanka",
     "PCB Gerber viewer",
     "PCB prototyping Sri Lanka",
     "single-sided PCB fabrication",
@@ -28,8 +29,8 @@ const breadcrumbJsonLd = {
     {
       "@type": "ListItem",
       position: 2,
-      name: "PCB Gerber Viewer & Quote Tool",
-      item: absoluteUrl("/engineering"),
+      name: "PCB Printing",
+      item: absoluteUrl("/pcb-printing"),
     },
   ],
 };

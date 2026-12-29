@@ -64,7 +64,7 @@ const FOUNDER_NAV_ITEMS = [
   { name: "Accounts", href: "/admin", icon: Wallet },
   { name: "Orders", href: "/orders", icon: ShoppingBag },
   { name: "3D Printing", href: "/3d-printing", icon: Layers },
-  { name: "PCB Printing", href: "/engineering", icon: Cpu },
+  { name: "PCB Printing", href: "/pcb-printing", icon: Cpu },
   ...(SHOW_SYSTEM_HEALTH ? [{ name: "System Health", href: "/system", icon: Server }] : []),
 ];
 
@@ -233,9 +233,9 @@ export function Header({ currentPartner }: HeaderProps) {
                 <span>3D Printing</span>
               </Link>
               <Link
-                href="/engineering"
+                href="/pcb-printing"
                 className={`px-3 py-1.5 rounded-lg transition-colors flex items-center space-x-1.5 ${
-                  pathname === "/engineering"
+                  pathname === "/pcb-printing"
                     ? "bg-emerald-600 text-white font-semibold"
                     : "text-slate-300 hover:text-white hover:bg-slate-800/60"
                 }`}
@@ -308,7 +308,7 @@ export function Header({ currentPartner }: HeaderProps) {
               <Layers className="w-4 h-4 text-blue-400" />
               <span>3D Printing</span>
             </Link>
-            <Link href="/engineering" className="flex items-center space-x-2.5 px-3 py-2 rounded-lg text-slate-200 hover:bg-slate-800">
+            <Link href="/pcb-printing" className="flex items-center space-x-2.5 px-3 py-2 rounded-lg text-slate-200 hover:bg-slate-800">
               <Cpu className="w-4 h-4 text-emerald-400" />
               <span>PCB Printing</span>
             </Link>

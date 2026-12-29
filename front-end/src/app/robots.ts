@@ -10,7 +10,7 @@ export default function robots(): MetadataRoute.Robots {
           "/",
           "/services/",
           "/3d-printing",
-          "/engineering",
+          "/pcb-printing",
         ],
         disallow: [
           "/admin",

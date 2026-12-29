@@ -94,7 +94,7 @@ export function PublicFooter() {
                 </Link>
               </li>
               <li>
-                <Link href="/engineering" className="hover:text-white transition">
+                <Link href="/pcb-printing" className="hover:text-white transition">
                   PCB Gerber Viewer &amp; Quote
                 </Link>
               </li>

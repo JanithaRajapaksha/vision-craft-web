@@ -20,7 +20,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
       priority: 0.85,
     },
     {
-      url: absoluteUrl("/engineering"),
+      url: absoluteUrl("/pcb-printing"),
       changeFrequency: "weekly",
       priority: 0.85,
     },

@@ -284,7 +284,7 @@ export const SERVICE_PAGES: Record<string, ServicePageData> = {
       "Milled circuit board traces and drilled holes on a single-sided PCB prototype",
     primaryCta: {
       label: "Open PCB Gerber Studio",
-      href: "/engineering",
+      href: "/pcb-printing",
     },
     secondaryCta: {
       label: "Enquire on WhatsApp",

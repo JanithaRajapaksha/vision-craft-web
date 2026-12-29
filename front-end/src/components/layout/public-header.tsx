@@ -76,7 +76,7 @@ export function PublicHeader({ onHomepage = false }: PublicHeaderProps) {
             <span>3D Slicer</span>
           </Link>
           <Link
-            href="/engineering"
+            href="/pcb-printing"
             className="text-emerald-400 hover:text-emerald-300 transition-colors flex items-center space-x-1"
           >
             <Cpu className="w-4 h-4" aria-hidden="true" />
@@ -223,7 +223,7 @@ export function PublicHeader({ onHomepage = false }: PublicHeaderProps) {
               <span>3D Slicer Tool</span>
             </Link>
             <Link
-              href="/engineering"
+              href="/pcb-printing"
               onClick={() => setMobileMenuOpen(false)}
               className="p-2.5 bg-emerald-950/60 border border-emerald-800/60 rounded-lg text-xs font-semibold text-emerald-300 flex items-center space-x-1.5"
             >

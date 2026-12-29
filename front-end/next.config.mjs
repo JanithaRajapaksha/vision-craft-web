@@ -8,6 +8,15 @@ const nextConfig = {
   images: {
     unoptimized: true,
   },
+  async redirects() {
+    return [
+      {
+        source: "/engineering",
+        destination: "/pcb-printing",
+        permanent: true,
+      },
+    ];
+  },
   async rewrites() {
     return [
       {

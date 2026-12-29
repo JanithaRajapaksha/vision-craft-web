@@ -85,7 +85,7 @@ const services = [
       "Single-sided PCB prototyping and isolation milling on copper-clad boards with Excellon drill hole processing for faster local electronics testing.",
     detailHref: "/services/pcb-design",
     detailLabel: "Explore PCB Services",
-    toolHref: "/engineering",
+    toolHref: "/pcb-printing",
     toolLabel: "PCB Printing Studio",
     bullets: [
       "CNC copper-clad board isolation routing",
@@ -291,7 +291,7 @@ export default function HomePage() {
               </Link>
 
               <Link
-                href="/engineering"
+                href="/pcb-printing"
                 className="px-6 py-3.5 bg-slate-900 hover:bg-slate-800 text-slate-200 font-semibold text-xs sm:text-sm rounded-xl border border-slate-700 transition flex items-center space-x-2"
               >
                 <Cpu className="w-4 h-4 text-emerald-400" aria-hidden="true" />
