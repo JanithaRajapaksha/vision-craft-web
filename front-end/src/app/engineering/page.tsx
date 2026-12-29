@@ -431,7 +431,7 @@ export default function EngineeringPCBPage() {
                   <Cpu className="w-4 h-4" />
                 </div>
                 <div>
-                  <h2 className="text-xs font-bold text-white flex items-center space-x-2">
+                  <h1 className="text-xs font-bold text-white flex items-center space-x-2">
                     <span className="truncate max-w-[200px]">
                       {analysis ? analysis.board_name : "PCB Printing"}
                     </span>
@@ -440,7 +440,7 @@ export default function EngineeringPCBPage() {
                         Single-Sided
                       </span>
                     )}
-                  </h2>
+                  </h1>
                   <p className="text-[10px] text-slate-400">
                     Single-sided CNC copper-clad board milling
                   </p>

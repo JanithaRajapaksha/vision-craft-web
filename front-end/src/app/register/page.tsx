@@ -116,9 +116,9 @@ export default function RegisterPage() {
           </Link>
         </div>
 
-        <h2 className="text-center text-2xl font-bold tracking-tight text-white">
+        <h1 className="text-center text-2xl font-bold tracking-tight text-white">
           Create Customer Account
-        </h2>
+        </h1>
         <p className="mt-1 text-center text-xs text-slate-400">
           Track 3D prints, request engineering quotations, and manage custom prototypes
         </p>

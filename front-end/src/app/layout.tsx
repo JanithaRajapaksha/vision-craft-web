@@ -1,14 +1,89 @@
 import type { Metadata } from "next";
+import {
+  DEFAULT_DESCRIPTION,
+  DEFAULT_OG_IMAGE,
+  DEFAULT_OG_IMAGE_ALT,
+  DEFAULT_TITLE,
+  SITE_NAME,
+  SITE_URL,
+} from "@/lib/seo";
 import "./globals.css";
 
+const verification: Metadata["verification"] = {};
+if (process.env.GOOGLE_SITE_VERIFICATION) {
+  verification.google = process.env.GOOGLE_SITE_VERIFICATION;
+}
+if (process.env.BING_SITE_VERIFICATION) {
+  verification.other = {
+    "msvalidate.01": process.env.BING_SITE_VERIFICATION,
+  };
+}
+
 export const metadata: Metadata = {
-  title: "Vision Craft – 3D Printing & CNC PCB Fabrication",
-  description: "Vision Craft Centralized Operating System for FDM 3D Printing, CNC PCB Fabrication, and Engineering Services",
+  metadataBase: new URL(SITE_URL),
+  title: {
+    default: DEFAULT_TITLE,
+    template: `%s | ${SITE_NAME}`,
+  },
+  description: DEFAULT_DESCRIPTION,
+  applicationName: SITE_NAME,
+  authors: [{ name: SITE_NAME, url: SITE_URL }],
+  creator: SITE_NAME,
+  publisher: SITE_NAME,
+  keywords: [
+    "3D printing Sri Lanka",
+    "FDM 3D printing",
+    "3D printing services",
+    "CAD design Sri Lanka",
+    "3D modelling",
+    "PCB design Sri Lanka",
+    "PCB prototyping",
+    "electronics prototyping",
+    "engineering projects",
+    "robotics and embedded systems",
+  ],
+  openGraph: {
+    title: DEFAULT_TITLE,
+    description: DEFAULT_DESCRIPTION,
+    url: SITE_URL,
+    siteName: SITE_NAME,
+    locale: "en_LK",
+    type: "website",
+    images: [
+      {
+        url: DEFAULT_OG_IMAGE,
+        width: 1200,
+        height: 630,
+        alt: DEFAULT_OG_IMAGE_ALT,
+      },
+    ],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: DEFAULT_TITLE,
+    description: DEFAULT_DESCRIPTION,
+    images: [DEFAULT_OG_IMAGE],
+  },
+  robots: {
+    index: true,
+    follow: true,
+    googleBot: {
+      index: true,
+      follow: true,
+      "max-image-preview": "large",
+      "max-snippet": -1,
+      "max-video-preview": -1,
+    },
+  },
   icons: {
-    icon: "/logo-icon.png",
-    shortcut: "/logo-icon.png",
+    icon: [
+      { url: "/favicon.ico", sizes: "any" },
+      { url: "/logo-icon.png", type: "image/png" },
+    ],
+    shortcut: "/favicon.ico",
     apple: "/logo-icon.png",
   },
+  ...(Object.keys(verification).length > 0 ? { verification } : {}),
 };
 
 const themeInitScript = `

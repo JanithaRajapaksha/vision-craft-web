@@ -244,9 +244,9 @@ export default function LoginPage() {
           </Link>
         </div>
 
-        <h2 className="text-center text-2xl font-bold tracking-tight text-white">
+        <h1 className="text-center text-2xl font-bold tracking-tight text-white">
           Sign in to your account
-        </h2>
+        </h1>
         <p className="mt-1 text-center text-xs text-slate-400">
           Enter your credentials to access the Customer Portal or Management Hub
         </p>
