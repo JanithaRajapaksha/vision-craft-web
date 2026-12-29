@@ -213,7 +213,7 @@ export default function LoginPage() {
             </div>
             <div className="text-left">
               <span className="text-xl font-bold tracking-tight text-white block">
-                Vision<span className="text-blue-500">Craft</span>
+                Vision <span className="text-blue-500">Craft</span>
               </span>
               <span className="text-xs text-slate-400 block -mt-0.5">Engineering & FDM</span>
             </div>

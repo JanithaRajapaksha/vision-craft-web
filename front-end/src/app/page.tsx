@@ -170,7 +170,7 @@ export default function HomePage() {
             </div>
             <div>
               <span className="text-xl font-extrabold tracking-tight text-white block leading-none">
-                Vision<span className="text-blue-500">Craft</span>
+                Vision <span className="text-blue-500">Craft</span>
               </span>
               <span className="text-[11px] text-slate-400 font-medium block mt-1">
                 Engineering & FDM Sri Lanka
