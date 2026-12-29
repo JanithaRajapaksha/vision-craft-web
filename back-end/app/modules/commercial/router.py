@@ -4,13 +4,20 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Annotated, List, Optional
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from sqlalchemy import select, func, desc
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.config import settings
 from app.core.database import get_db
 from app.core.dependencies import get_current_user, get_optional_user, require_roles
+from app.core.email import (
+    EmailConfigurationError,
+    EmailDeliveryError,
+    EmailService,
+    validate_email_address,
+)
 from app.modules.accounting.models import Account
 from app.modules.auth.models import User, UserRole
 from app.modules.printing_3d.models import SlicingJob, CadModel
@@ -31,6 +38,9 @@ from app.modules.commercial.models import (
     OrderItem,
     OrderStatus,
     PaymentStatus,
+    EmailLog,
+    EmailType,
+    EmailDeliveryStatus,
 )
 from app.modules.commercial.schemas import (
     CreateQuoteFromSliceRequest,
@@ -47,6 +57,9 @@ from app.modules.commercial.schemas import (
     VoidPaymentRequest,
     QuotationResponse,
     OrderResponse,
+    EmailLogResponse,
+    EmailStatusResponse,
+    EmailSendResponse,
 )
 
 router = APIRouter(prefix="/commercial", tags=["Commercial: Quotations & Orders"])
@@ -1843,6 +1856,333 @@ async def list_founder_notifications(
 
     items.sort(key=lambda x: x["created_at"], reverse=True)
     return {"items": items[:limit]}
+
+
+# ==============================================================================
+# Gmail SMTP Email Delivery (Quotations & Invoices)
+# ==============================================================================
+
+_MAX_PDF_ATTACHMENT_BYTES = 15 * 1024 * 1024  # 15 MB
+
+
+def get_email_service() -> EmailService:
+    """Dependency factory for EmailService (overrideable in tests)."""
+    return EmailService()
+
+
+async def _validate_pdf_upload(pdf_file: Optional[UploadFile]) -> bytes:
+    """Validate that an uploaded PDF attachment is present, non-empty, and a valid PDF."""
+    if pdf_file is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="PDF attachment is required. Please wait for the PDF to finish preparing and try again.",
+        )
+    content = await pdf_file.read()
+    if not content:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="The attached PDF file is empty.",
+        )
+    if len(content) > _MAX_PDF_ATTACHMENT_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="PDF attachment exceeds the 15 MB limit.",
+        )
+    if not content.startswith(b"%PDF-"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid attachment format. Only valid PDF files are accepted.",
+        )
+    return content
+
+
+@router.get(
+    "/email-status",
+    response_model=EmailStatusResponse,
+    tags=["Commercial: Email Delivery"],
+)
+async def get_email_status(
+    current_user: Annotated[User, Depends(require_roles(UserRole.FOUNDER))],
+    email_service: Annotated[EmailService, Depends(get_email_service)],
+):
+    """Return non-sensitive SMTP configuration status for administrators."""
+    return EmailStatusResponse(
+        configured=email_service.is_configured,
+        host=settings.SMTP_HOST,
+        port=settings.SMTP_PORT,
+        from_name=settings.SMTP_FROM_NAME,
+        has_username=bool(settings.SMTP_USERNAME and settings.SMTP_USERNAME.strip()),
+    )
+
+
+@router.get(
+    "/quotations/{quotation_id}/email-logs",
+    response_model=List[EmailLogResponse],
+    tags=["Commercial: Email Delivery"],
+)
+async def list_quotation_email_logs(
+    quotation_id: str,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_roles(UserRole.FOUNDER))],
+):
+    """Retrieve email delivery history for a specific quotation."""
+    q_res = await db.execute(select(Quotation).where(Quotation.id == quotation_id))
+    if not q_res.scalar_one_or_none():
+        raise HTTPException(status_code=404, detail="Quotation not found.")
+
+    res = await db.execute(
+        select(EmailLog)
+        .where(
+            EmailLog.quotation_id == quotation_id,
+            EmailLog.email_type == EmailType.QUOTATION.value,
+        )
+        .order_by(desc(EmailLog.created_at))
+    )
+    return [EmailLogResponse.model_validate(log) for log in res.scalars().all()]
+
+
+@router.get(
+    "/invoices/{invoice_id}/email-logs",
+    response_model=List[EmailLogResponse],
+    tags=["Commercial: Email Delivery"],
+)
+async def list_invoice_email_logs(
+    invoice_id: str,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_roles(UserRole.FOUNDER))],
+):
+    """Retrieve email delivery history for a specific invoice."""
+    inv_res = await db.execute(select(Invoice).where(Invoice.id == invoice_id))
+    if not inv_res.scalar_one_or_none():
+        raise HTTPException(status_code=404, detail="Invoice not found.")
+
+    res = await db.execute(
+        select(EmailLog)
+        .where(
+            EmailLog.invoice_id == invoice_id,
+            EmailLog.email_type == EmailType.INVOICE.value,
+        )
+        .order_by(desc(EmailLog.created_at))
+    )
+    return [EmailLogResponse.model_validate(log) for log in res.scalars().all()]
+
+
+@router.post(
+    "/quotations/{quotation_id}/send-email",
+    response_model=EmailSendResponse,
+    tags=["Commercial: Email Delivery"],
+)
+async def send_quotation_email_endpoint(
+    quotation_id: str,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_roles(UserRole.FOUNDER))],
+    email_service: Annotated[EmailService, Depends(get_email_service)],
+    recipient_email: str = Form(...),
+    pdf_file: Optional[UploadFile] = File(None),
+    force_resend: bool = Form(False),
+):
+    """Send an official quotation PDF email to a customer (founders/admins only)."""
+    q_res = await db.execute(select(Quotation).where(Quotation.id == quotation_id))
+    quote = q_res.scalar_one_or_none()
+    if not quote:
+        raise HTTPException(status_code=404, detail="Quotation not found.")
+
+    try:
+        validated_to = validate_email_address(recipient_email)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
+    pdf_bytes = await _validate_pdf_upload(pdf_file)
+
+    # Duplicate-send safeguard unless admin explicitly confirms resend
+    if not force_resend:
+        existing_res = await db.execute(
+            select(EmailLog).where(
+                EmailLog.quotation_id == quote.id,
+                EmailLog.email_type == EmailType.QUOTATION.value,
+                EmailLog.status == EmailDeliveryStatus.SENT.value,
+            )
+            .order_by(desc(EmailLog.created_at))
+            .limit(1)
+        )
+        if existing_res.scalar_one_or_none():
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="This quotation has already been emailed. Confirm resend to send it again.",
+            )
+
+    subject = f"Vision Craft | Quotation #{quote.quotation_number} (Do Not Reply)"
+    total_val = quote.final_amount_lkr if quote.final_amount_lkr is not None else quote.total_amount_lkr
+    valid_until_str = quote.valid_until.strftime("%Y-%m-%d") if quote.valid_until else None
+
+    try:
+        validated_to, subject = await email_service.send_quotation_email(
+            recipient_email=validated_to,
+            customer_name=quote.customer_name,
+            quotation_number=quote.quotation_number,
+            pdf_bytes=pdf_bytes,
+            total_amount_lkr=Decimal(str(total_val)) if total_val is not None else None,
+            valid_until_str=valid_until_str,
+        )
+    except EmailConfigurationError as exc:
+        log = EmailLog(
+            email_type=EmailType.QUOTATION.value,
+            quotation_id=quote.id,
+            document_number=quote.quotation_number,
+            recipient_email=validated_to,
+            subject=subject,
+            status=EmailDeliveryStatus.FAILED.value,
+            error_message=str(exc),
+            sent_by_user_id=current_user.id,
+            sent_by_name=current_user.full_name,
+        )
+        db.add(log)
+        await db.commit()
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
+    except EmailDeliveryError as exc:
+        log = EmailLog(
+            email_type=EmailType.QUOTATION.value,
+            quotation_id=quote.id,
+            document_number=quote.quotation_number,
+            recipient_email=validated_to,
+            subject=subject,
+            status=EmailDeliveryStatus.FAILED.value,
+            error_message=str(exc),
+            sent_by_user_id=current_user.id,
+            sent_by_name=current_user.full_name,
+        )
+        db.add(log)
+        await db.commit()
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+
+    log = EmailLog(
+        email_type=EmailType.QUOTATION.value,
+        quotation_id=quote.id,
+        document_number=quote.quotation_number,
+        recipient_email=validated_to,
+        subject=subject,
+        status=EmailDeliveryStatus.SENT.value,
+        sent_by_user_id=current_user.id,
+        sent_by_name=current_user.full_name,
+    )
+    db.add(log)
+    await db.commit()
+    await db.refresh(log)
+
+    return EmailSendResponse(
+        success=True,
+        message=f"Quotation {quote.quotation_number} sent to {validated_to}.",
+        log=EmailLogResponse.model_validate(log),
+    )
+
+
+@router.post(
+    "/invoices/{invoice_id}/send-email",
+    response_model=EmailSendResponse,
+    tags=["Commercial: Email Delivery"],
+)
+async def send_invoice_email_endpoint(
+    invoice_id: str,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_roles(UserRole.FOUNDER))],
+    email_service: Annotated[EmailService, Depends(get_email_service)],
+    recipient_email: str = Form(...),
+    pdf_file: Optional[UploadFile] = File(None),
+    force_resend: bool = Form(False),
+):
+    """Send an official invoice PDF email to a customer (founders/admins only, explicit send)."""
+    inv_res = await db.execute(select(Invoice).where(Invoice.id == invoice_id))
+    invoice = inv_res.scalar_one_or_none()
+    if not invoice:
+        raise HTTPException(status_code=404, detail="Invoice not found.")
+
+    try:
+        validated_to = validate_email_address(recipient_email)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
+    pdf_bytes = await _validate_pdf_upload(pdf_file)
+
+    # Duplicate-send safeguard unless admin explicitly confirms resend
+    if not force_resend:
+        existing_res = await db.execute(
+            select(EmailLog).where(
+                EmailLog.invoice_id == invoice.id,
+                EmailLog.email_type == EmailType.INVOICE.value,
+                EmailLog.status == EmailDeliveryStatus.SENT.value,
+            )
+            .order_by(desc(EmailLog.created_at))
+            .limit(1)
+        )
+        if existing_res.scalar_one_or_none():
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="This invoice has already been emailed. Confirm resend to send it again.",
+            )
+
+    subject = f"Vision Craft | Invoice #{invoice.invoice_number} (Do Not Reply)"
+
+    try:
+        validated_to, subject = await email_service.send_invoice_email(
+            recipient_email=validated_to,
+            customer_name=invoice.customer_name,
+            invoice_number=invoice.invoice_number,
+            pdf_bytes=pdf_bytes,
+            total_amount_lkr=Decimal(str(invoice.total_amount_lkr)) if invoice.total_amount_lkr is not None else None,
+        )
+    except EmailConfigurationError as exc:
+        log = EmailLog(
+            email_type=EmailType.INVOICE.value,
+            invoice_id=invoice.id,
+            quotation_id=invoice.quotation_id,
+            document_number=invoice.invoice_number,
+            recipient_email=validated_to,
+            subject=subject,
+            status=EmailDeliveryStatus.FAILED.value,
+            error_message=str(exc),
+            sent_by_user_id=current_user.id,
+            sent_by_name=current_user.full_name,
+        )
+        db.add(log)
+        await db.commit()
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
+    except EmailDeliveryError as exc:
+        log = EmailLog(
+            email_type=EmailType.INVOICE.value,
+            invoice_id=invoice.id,
+            quotation_id=invoice.quotation_id,
+            document_number=invoice.invoice_number,
+            recipient_email=validated_to,
+            subject=subject,
+            status=EmailDeliveryStatus.FAILED.value,
+            error_message=str(exc),
+            sent_by_user_id=current_user.id,
+            sent_by_name=current_user.full_name,
+        )
+        db.add(log)
+        await db.commit()
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
+
+    log = EmailLog(
+        email_type=EmailType.INVOICE.value,
+        invoice_id=invoice.id,
+        quotation_id=invoice.quotation_id,
+        document_number=invoice.invoice_number,
+        recipient_email=validated_to,
+        subject=subject,
+        status=EmailDeliveryStatus.SENT.value,
+        sent_by_user_id=current_user.id,
+        sent_by_name=current_user.full_name,
+    )
+    db.add(log)
+    await db.commit()
+    await db.refresh(log)
+
+    return EmailSendResponse(
+        success=True,
+        message=f"Invoice {invoice.invoice_number} sent to {validated_to}.",
+        log=EmailLogResponse.model_validate(log),
+    )
 
 
 

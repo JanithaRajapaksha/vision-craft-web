@@ -13,6 +13,10 @@ import {
   generateInvoicePdfBlob,
   sharePdfFileOnly,
 } from "@/lib/invoice-pdf";
+import {
+  SendEmailModal,
+  EmailLogItem,
+} from "@/components/commercial/send-email-modal";
 import { getStoredUser, getStoredToken, isFounder, AuthUser } from "@/lib/auth";
 import {
   ShoppingBag,
@@ -23,6 +27,7 @@ import {
   Layers,
   Cpu,
   Phone,
+  Mail,
   User as UserIcon,
   Search,
   PackageCheck,
@@ -200,15 +205,40 @@ export default function OrdersPage() {
   const [invoicePdfBusy, setInvoicePdfBusy] = useState(false);
   const [invoiceShareHint, setInvoiceShareHint] = useState<string | null>(null);
   const [readyInvoicePdf, setReadyInvoicePdf] = useState<Blob | null>(null);
+  const [lastInvoiceEmailLog, setLastInvoiceEmailLog] = useState<EmailLogItem | null>(null);
+
+  // Email Sending Modal (shared for Quotation & Invoice)
+  const [emailModalTarget, setEmailModalTarget] = useState<{
+    type: "quotation" | "invoice";
+    id: string;
+    number: string;
+    customerName: string;
+    defaultEmail?: string | null;
+  } | null>(null);
 
   // Pre-generate Invoice PDF on modal open so mobile Share PDF fires inside the tap gesture
   useEffect(() => {
     if (!viewInvoice) {
       setReadyInvoicePdf(null);
+      setLastInvoiceEmailLog(null);
       return;
     }
     let cancelled = false;
     setReadyInvoicePdf(null);
+    setLastInvoiceEmailLog(null);
+    const token = getStoredToken();
+    if (token) {
+      fetch(`/api/v1/commercial/invoices/${viewInvoice.id}/email-logs`, {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+        .then((r) => (r.ok ? r.json() : []))
+        .then((logs) => {
+          if (!cancelled && Array.isArray(logs) && logs.length > 0) {
+            setLastInvoiceEmailLog(logs[0]);
+          }
+        })
+        .catch(() => {});
+    }
     setInvoicePdfBusy(true);
     const timer = setTimeout(async () => {
       if (!invoiceSheetRef.current || cancelled) {
@@ -246,16 +276,32 @@ export default function OrdersPage() {
   const [quotePdfBusy, setQuotePdfBusy] = useState(false);
   const [quoteShareHint, setQuoteShareHint] = useState<string | null>(null);
   const [readyQuotePdf, setReadyQuotePdf] = useState<Blob | null>(null);
+  const [lastQuoteEmailLog, setLastQuoteEmailLog] = useState<EmailLogItem | null>(null);
 
   // Pre-generate Quotation PDF on modal open so mobile navigator.share() & window.open()
   // execute synchronously inside the user's tap gesture (fixes iOS Safari / Android Chrome blocks).
   useEffect(() => {
     if (!viewQuote) {
       setReadyQuotePdf(null);
+      setLastQuoteEmailLog(null);
       return;
     }
     let cancelled = false;
     setReadyQuotePdf(null);
+    setLastQuoteEmailLog(null);
+    const token = getStoredToken();
+    if (token) {
+      fetch(`/api/v1/commercial/quotations/${viewQuote.quote.id}/email-logs`, {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+        .then((r) => (r.ok ? r.json() : []))
+        .then((logs) => {
+          if (!cancelled && Array.isArray(logs) && logs.length > 0) {
+            setLastQuoteEmailLog(logs[0]);
+          }
+        })
+        .catch(() => {});
+    }
     setQuotePdfBusy(true);
     const timer = setTimeout(async () => {
       if (!quoteSheetRef.current || cancelled) {
@@ -1559,6 +1605,23 @@ export default function OrdersPage() {
               </div>
 
               <div className="px-6 py-3 bg-slate-50 border-t border-slate-200 flex flex-col gap-2 shrink-0 print:hidden">
+                {lastQuoteEmailLog && (
+                  <div
+                    className={`text-[11px] rounded-lg px-3 py-1.5 border flex flex-wrap items-center justify-between gap-2 ${
+                      lastQuoteEmailLog.status === "SENT"
+                        ? "text-emerald-800 bg-emerald-50 border-emerald-200"
+                        : "text-rose-800 bg-rose-50 border-rose-200"
+                    }`}
+                  >
+                    <span>
+                      Last email: <strong>{lastQuoteEmailLog.status}</strong> to{" "}
+                      <span className="font-mono">{lastQuoteEmailLog.recipient_email}</span>
+                    </span>
+                    <span className="text-[10px] opacity-80">
+                      {new Date(lastQuoteEmailLog.created_at).toLocaleString()}
+                    </span>
+                  </div>
+                )}
                 {quoteShareHint && (
                   <div className="text-[11px] text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-1.5">
                     {quoteShareHint}
@@ -1639,6 +1702,24 @@ export default function OrdersPage() {
                       className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs font-bold transition flex items-center space-x-1.5 cursor-pointer disabled:opacity-50"
                     >
                       <span>{quotePdfBusy && !readyQuotePdf ? "Preparing PDF..." : "Share PDF"}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEmailModalTarget({
+                          type: "quotation",
+                          id: q.id,
+                          number: viewQuote.reference,
+                          customerName: viewQuote.customerName,
+                          defaultEmail: q.customer_email || "",
+                        })
+                      }
+                      className="px-4 py-2 bg-sky-600 hover:bg-sky-500 text-white rounded-lg text-xs font-bold transition flex items-center space-x-1.5 cursor-pointer"
+                    >
+                      <Mail className="w-3.5 h-3.5" />
+                      <span>
+                        {lastQuoteEmailLog?.status === "SENT" ? "Resend Email" : "Send Quotation"}
+                      </span>
                     </button>
                   </div>
                   <button
@@ -1869,6 +1950,23 @@ export default function OrdersPage() {
               </div>
 
               <div className="px-6 py-3 bg-slate-50 border-t border-slate-200 flex flex-col gap-2 shrink-0 print:hidden">
+                {lastInvoiceEmailLog && (
+                  <div
+                    className={`text-[11px] rounded-lg px-3 py-1.5 border flex flex-wrap items-center justify-between gap-2 ${
+                      lastInvoiceEmailLog.status === "SENT"
+                        ? "text-emerald-800 bg-emerald-50 border-emerald-200"
+                        : "text-rose-800 bg-rose-50 border-rose-200"
+                    }`}
+                  >
+                    <span>
+                      Last email: <strong>{lastInvoiceEmailLog.status}</strong> to{" "}
+                      <span className="font-mono">{lastInvoiceEmailLog.recipient_email}</span>
+                    </span>
+                    <span className="text-[10px] opacity-80">
+                      {new Date(lastInvoiceEmailLog.created_at).toLocaleString()}
+                    </span>
+                  </div>
+                )}
                 {invoiceShareHint && (
                   <div className="text-[11px] text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-1.5">
                     {invoiceShareHint}
@@ -1969,6 +2067,24 @@ export default function OrdersPage() {
                       className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs font-bold transition flex items-center space-x-1.5 cursor-pointer disabled:opacity-50"
                     >
                       <span>{invoicePdfBusy && !readyInvoicePdf ? "Preparing PDF..." : "Share PDF"}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEmailModalTarget({
+                          type: "invoice",
+                          id: viewInvoice.id,
+                          number: viewInvoice.invoice_number,
+                          customerName: viewInvoice.customer_name,
+                          defaultEmail: viewInvoice.customer_email || "",
+                        })
+                      }
+                      className="px-4 py-2 bg-sky-600 hover:bg-sky-500 text-white rounded-lg text-xs font-bold transition flex items-center space-x-1.5 cursor-pointer"
+                    >
+                      <Mail className="w-3.5 h-3.5" />
+                      <span>
+                        {lastInvoiceEmailLog?.status === "SENT" ? "Resend Email" : "Send Invoice"}
+                      </span>
                     </button>
                   </div>
                   <button
@@ -2396,6 +2512,28 @@ export default function OrdersPage() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Modal: Send Quotation or Invoice via Gmail SMTP */}
+      {emailModalTarget && (
+        <SendEmailModal
+          open={true}
+          documentType={emailModalTarget.type}
+          documentId={emailModalTarget.id}
+          documentNumber={emailModalTarget.number}
+          customerName={emailModalTarget.customerName}
+          defaultEmail={emailModalTarget.defaultEmail}
+          pdfBlob={emailModalTarget.type === "quotation" ? readyQuotePdf : readyInvoicePdf}
+          pdfGenerating={emailModalTarget.type === "quotation" ? quotePdfBusy : invoicePdfBusy}
+          onClose={() => setEmailModalTarget(null)}
+          onSent={(log) => {
+            if (emailModalTarget.type === "quotation") {
+              setLastQuoteEmailLog(log);
+            } else {
+              setLastInvoiceEmailLog(log);
+            }
+          }}
+        />
       )}
     </div>
   );

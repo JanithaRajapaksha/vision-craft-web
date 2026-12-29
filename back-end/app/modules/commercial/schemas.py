@@ -266,3 +266,34 @@ class OrderResponse(BaseModel):
     items: List[OrderItemResponse] = []
     invoice: Optional[InvoiceResponse] = None
 
+
+class EmailLogResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    email_type: str
+    quotation_id: Optional[str] = None
+    invoice_id: Optional[str] = None
+    document_number: str
+    recipient_email: str
+    subject: str
+    status: str
+    error_message: Optional[str] = None
+    sent_by_user_id: Optional[str] = None
+    sent_by_name: Optional[str] = None
+    created_at: datetime
+
+
+class EmailStatusResponse(BaseModel):
+    configured: bool
+    host: str
+    port: int
+    from_name: str
+    has_username: bool
+
+
+class EmailSendResponse(BaseModel):
+    success: bool
+    message: str
+    log: EmailLogResponse
+

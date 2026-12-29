@@ -262,4 +262,42 @@ class BusinessSetting(Base):
     )
 
 
+class EmailType(str, enum.Enum):
+    QUOTATION = "QUOTATION"
+    INVOICE = "INVOICE"
+
+
+class EmailDeliveryStatus(str, enum.Enum):
+    SENT = "SENT"
+    FAILED = "FAILED"
+
+
+class EmailLog(Base):
+    """Audit log of quotation and invoice emails sent to customers."""
+    __tablename__ = "email_logs"
+
+    id: Mapped[str] = mapped_column(
+        String(36), primary_key=True, default=lambda: str(uuid.uuid4())
+    )
+    email_type: Mapped[str] = mapped_column(String(30), nullable=False, index=True)
+    quotation_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("quotations.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    invoice_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("invoices.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    document_number: Mapped[str] = mapped_column(String(50), nullable=False, index=True)
+    recipient_email: Mapped[str] = mapped_column(String(255), nullable=False)
+    subject: Mapped[str] = mapped_column(String(255), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, index=True)
+    error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    sent_by_user_id: Mapped[Optional[str]] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    sent_by_name: Mapped[Optional[str]] = mapped_column(String(150), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False, index=True
+    )
+
+
 

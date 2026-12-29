@@ -57,6 +57,15 @@ class Settings(BaseSettings):
     # Feature flag: switch founder overview & income/expense report to shared_events
     USE_SHARED_EVENTS_LEDGER: bool = False
 
+    # Gmail SMTP Email Integration (never expose to frontend or log credentials)
+    SMTP_HOST: str = "smtp.gmail.com"
+    SMTP_PORT: int = 587
+    SMTP_USERNAME: Optional[str] = None
+    SMTP_PASSWORD: Optional[str] = None
+    SMTP_FROM_NAME: str = "Vision Craft"
+    SMTP_REPLY_TO: Optional[str] = "vcgraphicsofficial@gmail.com"
+    SMTP_TIMEOUT_SECONDS: int = 20
+
     model_config = SettingsConfigDict(
         env_file=("../.env", ".env"),
         env_file_encoding="utf-8",
