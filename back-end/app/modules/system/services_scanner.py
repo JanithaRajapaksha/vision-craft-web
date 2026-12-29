@@ -1,4 +1,4 @@
-"""VisionCraft Full-Stack Resource Scanner.
+"""Vision Craft Full-Stack Resource Scanner.
 Measures memory (RAM) and CPU for ALL 5 services running in the stack:
 1. Frontend (Next.js / Node.js)
 2. Backend (FastAPI / Uvicorn)
@@ -326,7 +326,7 @@ async def scan_celery_worker_service(redis_is_online: bool) -> Dict[str, Any]:
 
 async def scan_full_stack_services(backend_rss_mb: float) -> Dict[str, Any]:
     """
-    Consolidates resource telemetry for ALL 5 services in the VisionCraft deployment stack.
+    Consolidates resource telemetry for ALL 5 services in the Vision Craft deployment stack.
     Runs all independent checks concurrently and safely within ~20ms.
     Measures both RAM (MB) and CPU (%) feasibility for Azure B2ats (2 vCPU, 1024 MB RAM).
     """

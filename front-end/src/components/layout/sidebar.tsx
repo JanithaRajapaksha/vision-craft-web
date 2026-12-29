@@ -69,7 +69,7 @@ export function Sidebar({ onOpenQuickExpense: _onOpenQuickExpense }: SidebarProp
             <div className="w-8 h-8 rounded-lg overflow-hidden bg-slate-800 flex items-center justify-center shrink-0 border border-slate-700">
               <Image
                 src="/logo-icon.png"
-                alt="VisionCraft"
+                alt="Vision Craft"
                 width={32}
                 height={32}
                 className="object-contain"
@@ -78,7 +78,7 @@ export function Sidebar({ onOpenQuickExpense: _onOpenQuickExpense }: SidebarProp
             </div>
             {!collapsed && (
               <span className="font-bold text-base tracking-tight text-white whitespace-nowrap">
-                VisionCraft
+                Vision Craft
               </span>
             )}
           </Link>

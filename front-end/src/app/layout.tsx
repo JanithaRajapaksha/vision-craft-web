@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "VisionCraft – 3D Printing & CNC PCB Fabrication",
-  description: "VisionCraft Centralized Operating System for FDM 3D Printing, CNC PCB Fabrication, and Engineering Services",
+  title: "Vision Craft – 3D Printing & CNC PCB Fabrication",
+  description: "Vision Craft Centralized Operating System for FDM 3D Printing, CNC PCB Fabrication, and Engineering Services",
   icons: {
     icon: "/logo-icon.png",
     shortcut: "/logo-icon.png",

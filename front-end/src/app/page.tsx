@@ -134,11 +134,11 @@ export default function HomePage() {
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans selection:bg-blue-600 selection:text-white">
       {/* Floating WhatsApp Action Button */}
       <a
-        href="https://wa.me/94754339117?text=Hi%20VisionCraft!%20I'm%20interested%20in%20your%203D%20printing%20and%20engineering%20services."
+        href="https://wa.me/94754339117?text=Hi%20Vision%20Craft!%20I'm%20interested%20in%20your%203D%20printing%20and%20engineering%20services."
         target="_blank"
         rel="noopener noreferrer"
         className="fixed bottom-6 right-6 z-50 flex items-center space-x-2 bg-emerald-600 hover:bg-emerald-500 text-white p-3.5 sm:px-5 sm:py-3.5 rounded-full shadow-2xl hover:scale-105 transition-all duration-300 border-2 border-emerald-400/40 group"
-        title="Chat with VisionCraft on WhatsApp"
+        title="Chat with Vision Craft on WhatsApp"
       >
         <div className="relative w-7 h-7 flex items-center justify-center">
           <Image
@@ -162,7 +162,7 @@ export default function HomePage() {
             <div className="w-11 h-11 rounded-xl bg-slate-900 border border-slate-700/80 p-1 flex items-center justify-center shadow-lg group-hover:border-blue-500 transition-colors">
               <Image
                 src="/logo-icon.png"
-                alt="VisionCraft Logo"
+                alt="Vision Craft Logo"
                 width={36}
                 height={36}
                 className="rounded-lg object-contain"
@@ -437,7 +437,7 @@ export default function HomePage() {
               Manufactured Works Showcase
             </h2>
             <p className="mt-2 text-xs sm:text-sm text-slate-400">
-              A sample of actual client parts, electronics enclosures, and custom prototypes manufactured by VisionCraft.
+              A sample of actual client parts, electronics enclosures, and custom prototypes manufactured by Vision Craft.
             </p>
           </div>
 
@@ -579,7 +579,7 @@ export default function HomePage() {
                 Advanced Workshop Equipment & Materials
               </h2>
               <p className="text-xs sm:text-sm text-slate-400 leading-relaxed mb-6">
-                Unlike consumer hobbyists, VisionCraft maintains an industrial-grade additive manufacturing farm and electronics lab. We specialize in selecting the exact thermopolymer and layout density required for your mechanical stress, temperature, or UV exposure constraints.
+                Unlike consumer hobbyists, Vision Craft maintains an industrial-grade additive manufacturing farm and electronics lab. We specialize in selecting the exact thermopolymer and layout density required for your mechanical stress, temperature, or UV exposure constraints.
               </p>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -712,7 +712,7 @@ export default function HomePage() {
 
                 <div className="h-44 w-full rounded-xl overflow-hidden mb-4 border border-slate-700">
                   <iframe
-                    title="VisionCraft Rathmalana Location Map"
+                    title="Vision Craft Rathmalana Location Map"
                     src="https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d3961.2686447895744!2d79.88621607475849!3d6.855878893150684!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x3ae25a4e8e0e8e8f%3A0x0!2zNsKwNTEnMjEuMiJOIDc5wrA1MyczMy4xIkU!5e0!3m2!1sen!2slk!4v1234567890"
                     className="w-full h-full border-0"
                     loading="lazy"
@@ -838,7 +838,7 @@ export default function HomePage() {
                 rel="noopener noreferrer"
                 className="text-xs text-indigo-400 hover:underline"
               >
-                VisionCraft Page
+                Vision Craft Page
               </a>
             </div>
           </div>
@@ -851,7 +851,7 @@ export default function HomePage() {
               Register Customer Account
             </Link>
             <a
-              href="https://wa.me/94754339117?text=Hi%20VisionCraft!%20I'd%20like%20to%20discuss%20a%20new%20project."
+              href="https://wa.me/94754339117?text=Hi%20Vision%20Craft!%20I'd%20like%20to%20discuss%20a%20new%20project."
               target="_blank"
               rel="noopener noreferrer"
               className="px-6 py-3 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs sm:text-sm rounded-xl shadow-lg transition flex items-center space-x-2"
@@ -877,14 +877,14 @@ export default function HomePage() {
               <div className="w-9 h-9 rounded-lg bg-slate-900 border border-slate-700/80 p-1 flex items-center justify-center">
                 <Image
                   src="/logo-icon.png"
-                  alt="VisionCraft Logo"
+                  alt="Vision Craft Logo"
                   width={28}
                   height={28}
                   className="rounded object-contain"
                 />
               </div>
               <div>
-                <span className="font-bold text-sm text-white block">VisionCraft</span>
+                <span className="font-bold text-sm text-white block">Vision Craft</span>
                 <span className="text-[11px] text-slate-500">
                   Custom 3D Printing, Designing & Electronic Projects in Sri Lanka
                 </span>
@@ -907,7 +907,7 @@ export default function HomePage() {
             </div>
 
             <p className="text-slate-500 text-[11px] text-center md:text-right">
-              &copy; {new Date().getFullYear()} VisionCraft. All rights reserved.
+              &copy; {new Date().getFullYear()} Vision Craft. All rights reserved.
             </p>
           </div>
         </div>

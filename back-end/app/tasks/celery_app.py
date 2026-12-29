@@ -1,4 +1,4 @@
-"""Celery application configuration for VisionCraft OS."""
+"""Celery application configuration for Vision Craft OS."""
 from celery import Celery
 from app.config import settings
 

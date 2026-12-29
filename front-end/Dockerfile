@@ -1,5 +1,5 @@
 # ==============================================================================
-# VisionCraft OS – Frontend Production Multi-Stage Dockerfile
+# Vision Craft OS – Frontend Production Multi-Stage Dockerfile
 # ==============================================================================
 FROM node:20-alpine AS builder
 

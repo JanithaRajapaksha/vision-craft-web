@@ -197,7 +197,7 @@ export function Header({ currentPartner }: HeaderProps) {
               <div className="w-8 h-8 rounded-lg overflow-hidden bg-slate-800 flex items-center justify-center shrink-0 border border-slate-700">
                 <Image
                   src="/logo-icon.png"
-                  alt="VisionCraft"
+                  alt="Vision Craft"
                   width={32}
                   height={32}
                   className="object-contain"
@@ -205,7 +205,7 @@ export function Header({ currentPartner }: HeaderProps) {
                 />
               </div>
               <span className="font-bold text-sm tracking-tight text-white">
-                VisionCraft
+                Vision Craft
               </span>
             </Link>
 
@@ -359,7 +359,7 @@ export function Header({ currentPartner }: HeaderProps) {
             </button>
 
             <Link href="/" className="md:hidden font-bold text-sm tracking-tight text-slate-900 shrink-0">
-              VisionCraft
+              Vision Craft
             </Link>
 
             {/* Live System Resource Pill (hidden when SHOW_SYSTEM_HEALTH is false) */}

@@ -1,5 +1,5 @@
 # ==============================================================================
-# VisionCraft OS – Backend Production Multi-Stage Dockerfile
+# Vision Craft OS – Backend Production Multi-Stage Dockerfile
 # ==============================================================================
 FROM python:3.10-slim AS base
 

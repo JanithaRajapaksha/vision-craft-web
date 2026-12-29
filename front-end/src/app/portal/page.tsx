@@ -288,7 +288,7 @@ export default function CustomerPortalPage() {
               <div className="w-8 h-8 rounded-lg overflow-hidden bg-slate-800 flex items-center justify-center shrink-0 border border-slate-700 shadow-md">
                 <Image
                   src="/logo-icon.png"
-                  alt="VisionCraft"
+                  alt="Vision Craft"
                   width={32}
                   height={32}
                   className="object-contain"
@@ -296,7 +296,7 @@ export default function CustomerPortalPage() {
                 />
               </div>
               <span className="font-bold text-base tracking-tight text-white">
-                VisionCraft
+                Vision Craft
               </span>
             </Link>
 
@@ -888,7 +888,7 @@ export default function CustomerPortalPage() {
                   <div className="flex flex-col">
                     <Image
                       src="/logo.png"
-                      alt="VisionCraft"
+                      alt="Vision Craft"
                       width={175}
                       height={84}
                       className="object-contain"

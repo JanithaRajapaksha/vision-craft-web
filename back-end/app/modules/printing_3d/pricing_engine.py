@@ -1,4 +1,4 @@
-"""VisionCraft 3D Printing Pricing Engine.
+"""Vision Craft 3D Printing Pricing Engine.
 
 Currently configured with the standard hardcoded rate: 25 LKR per 1 gram.
 Designed with a modular hook to integrate multi-variable equations (combining print duration)

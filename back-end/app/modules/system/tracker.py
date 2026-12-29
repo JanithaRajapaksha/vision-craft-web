@@ -1,4 +1,4 @@
-"""VisionCraft Real-time Resource & Telemetry Tracker.
+"""Vision Craft Real-time Resource & Telemetry Tracker.
 Optimized for low-spec cloud VMs (e.g. Azure B2ats v2: 2 vCPU, 1GB RAM).
 Measures CPU, RAM (RSS/VmRSS), identifies performance bottlenecks, and provides actionable tuning tips.
 """

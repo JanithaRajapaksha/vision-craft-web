@@ -229,7 +229,7 @@ export default function SystemResourcesPage() {
           </div>
           <h2 className="text-2xl font-bold mb-2">Access Restricted</h2>
           <p className="text-slate-400 text-sm mb-6">
-            System Telemetry & Hardware Profiler is reserved exclusively for VisionCraft Co-Founders.
+            System Telemetry & Hardware Profiler is reserved exclusively for Vision Craft Co-Founders.
           </p>
           <div className="flex flex-col gap-3">
             <Link

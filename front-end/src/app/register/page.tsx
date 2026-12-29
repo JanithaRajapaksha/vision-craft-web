@@ -85,7 +85,7 @@ export default function RegisterPage() {
             <div className="w-12 h-12 rounded-xl bg-slate-900 border border-slate-700/80 p-1 flex items-center justify-center shadow-lg group-hover:border-blue-500 transition-colors">
               <Image
                 src="/logo-icon.png"
-                alt="VisionCraft Logo"
+                alt="Vision Craft Logo"
                 width={40}
                 height={40}
                 className="rounded-lg object-contain"
@@ -246,7 +246,7 @@ export default function RegisterPage() {
             href="/"
             className="text-xs text-slate-400 hover:text-slate-200 transition-colors inline-flex items-center space-x-1"
           >
-            <span>&larr; Return to VisionCraft Homepage</span>
+            <span>&larr; Return to Vision Craft Homepage</span>
           </Link>
         </div>
       </div>

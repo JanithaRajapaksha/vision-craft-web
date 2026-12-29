@@ -15,8 +15,8 @@ class Settings(BaseSettings):
         if isinstance(v, str):
             return v.lower() in ("true", "1", "t", "yes", "debug")
         return bool(v)
-    APP_NAME: str = "VisionCraft OS"
-    COMPANY_NAME: str = "VisionCraft"
+    APP_NAME: str = "Vision Craft OS"
+    COMPANY_NAME: str = "Vision Craft"
     SECRET_KEY: str = "visioncraft-secure-secret-key-32-bytes-janitha-lalitha-thakshila-melanka"
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 1440  # 24 hours

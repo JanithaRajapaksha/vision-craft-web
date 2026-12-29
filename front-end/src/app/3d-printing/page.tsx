@@ -128,7 +128,7 @@ export default function SlicingStudioPage() {
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
 
-  // VisionCraft Parameters: Layer height strictly 0.2 or 0.1, Material strictly PLA+, Rate: 25 LKR/g
+  // Vision Craft Parameters: Layer height strictly 0.2 or 0.1, Material strictly PLA+, Rate: 25 LKR/g
   const [layerHeight, setLayerHeight] = useState("0.20");
   const [infillPercentage, setInfillPercentage] = useState(20);
   const material = "PLA+";
@@ -428,7 +428,7 @@ export default function SlicingStudioPage() {
   // Copy WhatsApp Quotation Format
   const copyWhatsAppText = (quote: Quotation) => {
     const item = quote.items && quote.items[0];
-    const text = `*VisionCraft 3D Printing Quotation*
+    const text = `*Vision Craft 3D Printing Quotation*
 Quotation No: *${quote.quotation_number}*
 Client: *${quote.customer_name}*
 Valid Until: ${new Date(quote.valid_until).toLocaleDateString()}
@@ -442,7 +442,7 @@ Valid Until: ${new Date(quote.valid_until).toLocaleDateString()}
 --------------------------------------
 *Total Amount: ${formatLKR(quote.total_amount_lkr || "0.00")}*
 
-_VisionCraft Engineering Solutions, Colombo, Sri Lanka_`;
+_Vision Craft Engineering Solutions, Colombo, Sri Lanka_`;
 
     navigator.clipboard.writeText(text);
     setCopiedNotification(true);
@@ -505,7 +505,7 @@ _VisionCraft Engineering Solutions, Colombo, Sri Lanka_`;
               <a
                 href={buildWhatsAppUrl(
                   BUSINESS_WHATSAPP_NUMBER,
-                  `Hi VisionCraft! I'd like to request a manual 3D printing quote for "${selectedFile?.name || "my STL model"}" (${layerHeight} mm, ${infillPercentage}% infill, ${material}). The file is too large for instant estimation.`
+                  `Hi Vision Craft! I'd like to request a manual 3D printing quote for "${selectedFile?.name || "my STL model"}" (${layerHeight} mm, ${infillPercentage}% infill, ${material}). The file is too large for instant estimation.`
                 )}
                 target="_blank"
                 rel="noopener noreferrer"
@@ -1153,7 +1153,7 @@ _VisionCraft Engineering Solutions, Colombo, Sri Lanka_`;
               <a
                 href={buildWhatsAppUrl(
                   [
-                    `*VisionCraft 3D Print Quote Request*`,
+                    `*Vision Craft 3D Print Quote Request*`,
                     `Reference: *${activeQuotation.quotation_number}*`,
                     `Name: ${activeQuotation.customer_name}`,
                     activeQuotation.customer_phone ? `Phone: ${activeQuotation.customer_phone}` : null,
@@ -1165,7 +1165,7 @@ _VisionCraft Engineering Solutions, Colombo, Sri Lanka_`;
                     activeQuotation.items[0] ? `Est. Weight: ${activeQuotation.items[0].filament_grams} g` : null,
                     activeQuotation.notes ? `Notes: ${activeQuotation.notes}` : null,
                     ``,
-                    `Hi VisionCraft, I just submitted a 3D print quote request. Please send me the final price!`,
+                    `Hi Vision Craft, I just submitted a 3D print quote request. Please send me the final price!`,
                   ]
                     .filter(Boolean)
                     .join("\n"),

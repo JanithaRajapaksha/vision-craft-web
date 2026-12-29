@@ -1,4 +1,4 @@
-"""VisionCraft PCB & Gerber Analysis Engine.
+"""Vision Craft PCB & Gerber Analysis Engine.
 Parses Gerber RS-274X, Excellon drill files, calculates board area, and generates 3D meshes.
 """
 import io
@@ -621,7 +621,7 @@ class GerberEngine:
 
         # Layer Count Detection & Single-Sided Enforcement
         if "top_copper" in files and "bottom_copper" in files:
-            raise ValueError("Double-sided PCB manufacturing is not supported. VisionCraft CNC milling only manufactures single-sided PCBs.")
+            raise ValueError("Double-sided PCB manufacturing is not supported. Vision Craft CNC milling only manufactures single-sided PCBs.")
 
         layer_count = 1
 

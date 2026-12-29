@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-VisionCraft OS – Automated System Health & End-to-End Verification Suite
+Vision Craft OS – Automated System Health & End-to-End Verification Suite
 ======================================================================
 Tests backend, frontend proxy, database auth, 3D slicing, and 25 LKR/g pricing.
-Works whether VisionCraft is running in Docker Compose or Local Dev.
+Works whether Vision Craft is running in Docker Compose or Local Dev.
 
 Usage:
     python3 scripts/verify_system.py
@@ -78,7 +78,7 @@ def http_request(url: str, method: str = "GET", headers: dict = None, data: byte
 
 
 def run_checks():
-    print_header("VisionCraft OS – Automated System Diagnostic Test Suite")
+    print_header("Vision Craft OS – Automated System Diagnostic Test Suite")
     results = []
 
     def record(name: str, passed: bool, msg: str, elapsed_ms: float):
@@ -185,7 +185,7 @@ def run_checks():
                 f"{BACKEND_URL}/api/v1/3d-printing/gcode/{job_id}",
                 headers={"Authorization": f"Bearer {token}"},
             )
-            gcode_ok = status_gc == 200 and "VisionCraft FDM Slicer" in body_gc.decode()
+            gcode_ok = status_gc == 200 and "Vision Craft FDM Slicer" in body_gc.decode()
             record("7. G-Code Kinematics Preview Download", gcode_ok, f"G-Code Header Verified ({len(body_gc)} bytes)", t_gc)
 
             # 8. Stored STL Mesh Download
@@ -246,7 +246,7 @@ def run_checks():
     total_count = len(results)
     print_header(f"Diagnostic Summary: {passed_count}/{total_count} Tests Passed")
     if passed_count == total_count:
-        print(f"\n{BOLD}{GREEN}ALL SYSTEMS OPERATIONAL! VisionCraft OS is production-ready.{RESET}\n")
+        print(f"\n{BOLD}{GREEN}ALL SYSTEMS OPERATIONAL! Vision Craft OS is production-ready.{RESET}\n")
     else:
         print(f"\n{BOLD}{RED}ATTENTION: {total_count - passed_count} check(s) failed. Check details above.{RESET}\n")
 

@@ -1,6 +1,6 @@
-# VisionCraft OS – Complete Business Management System
+# Vision Craft OS – Complete Business Management System
 
-A production-grade, modular business management platform and centralized operating system built for **VisionCraft** engineering and manufacturing operations (FDM 3D printing, PCB design, PCB fabrication & assembly, electronics prototyping, and custom engineering projects). Operated by 4 co-founders (Janitha, Lalitha, Thakshila, Melanka) with accounting in Sri Lankan Rupees (LKR).
+A production-grade, modular business management platform and centralized operating system built for **Vision Craft** engineering and manufacturing operations (FDM 3D printing, PCB design, PCB fabrication & assembly, electronics prototyping, and custom engineering projects). Operated by 4 co-founders (Janitha, Lalitha, Thakshila, Melanka) with accounting in Sri Lankan Rupees (LKR).
 
 ---
 
@@ -96,9 +96,94 @@ npm run dev
 # Open http://localhost:3000 in your browser
 ```
 
+### Hybrid Local Run (Postgres & OrcaSlicer in Docker, Backend & Frontend Native)
+```bash
+# 1. Start Docker services (add `redis` if you need Celery background tasks)
+docker compose up -d postgres orca_slicer
+
+# 2. Start backend locally (ensure back-end/.env uses localhost:5432 and http://localhost:8091)
+cd back-end
+uv run uvicorn app.main:app --reload --port 8000
+
+# 3. Start frontend locally (in another terminal)
+cd front-end
+npm run dev
+```
+- `DATABASE_URL=postgresql+asyncpg://visioncraft_admin:visioncraft_secure_pass@localhost:5432/visioncraft_db`
+- `ORCA_API_URL=http://localhost:8091`
+
+### Full Stack (Docker Compose)
+```bash
+docker compose up -d --build
+# Rebuild a single service after changes (e.g., frontend):
+docker compose up -d --build frontend
+```
+
 ---
 
-## 5. Phased Implementation Roadmap
+## 5. Founder Accounts & Password Management
+
+The login screen (`/login`) accepts either a **username** or an **email address** (case-insensitive).
+
+- Logged-in users can change their own password at **Profile → Password & Security** (`/account`) via `POST /api/v1/auth/change-password`.
+- Founders/admins can reset another user's password from `/account` via `POST /api/v1/auth/reset-password`.
+
+### CLI Commands (Local)
+Run from `back-end/`:
+```bash
+# List founder & admin accounts
+PYTHONPATH=. .venv/bin/python scripts/manage_founders.py list
+
+# Update the 4 founder accounts to their configured usernames & initial passwords
+PYTHONPATH=. .venv/bin/python scripts/manage_founders.py apply-defaults
+
+# Reset any user's password if locked out
+PYTHONPATH=. .venv/bin/python scripts/manage_founders.py reset-password JanithaR NewPass123
+```
+
+### CLI Commands (Deployed VM / Docker)
+```bash
+# List founder & admin accounts
+docker exec visioncraft_backend uv run --no-sync python scripts/manage_founders.py list
+
+# Update the 4 founder accounts in the VM database
+docker exec visioncraft_backend uv run --no-sync python scripts/manage_founders.py apply-defaults
+
+# Reset any user's password in the VM database
+docker exec visioncraft_backend uv run --no-sync python scripts/manage_founders.py reset-password JanithaR NewPass123
+```
+
+---
+
+## 6. Database Backup & Restore
+
+```bash
+# Create a backup (custom format for full restore)
+mkdir -p backups
+docker exec visioncraft_postgres pg_dump \
+  -U visioncraft_admin \
+  -d visioncraft_db \
+  -Fc \
+  > backups/visioncraft_db_$(date +%F_%H%M).dump
+
+# Restore from a backup
+docker exec -i visioncraft_postgres pg_restore \
+  -U visioncraft_admin \
+  -d visioncraft_db \
+  --clean --if-exists \
+  < backups/visioncraft_db_YYYY-MM-DD_HHMM.dump
+
+# Export a table to CSV for viewing in Excel / Sheets
+docker exec visioncraft_postgres psql \
+  -U visioncraft_admin \
+  -d visioncraft_db \
+  -c "\copy (SELECT * FROM journal_entries ORDER BY entry_date DESC) TO STDOUT WITH CSV HEADER" \
+  > journal_entries_$(date +%F).csv
+```
+
+---
+
+## 7. Phased Implementation Roadmap
 
 1. **Phase 1: Foundation, DB, Storage & RBAC**
 2. **Phase 2: Accounting Engine & Four-Founder Module**

@@ -1,4 +1,4 @@
-"""Automated stress test & system resource profiler for VisionCraft Web.
+"""Automated stress test & system resource profiler for Vision Craft Web.
 
 Runs isolated scenarios against the local backend while capturing:
   - Client-side latency (avg, p95, max ms), throughput (req/s), status codes

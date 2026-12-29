@@ -14,7 +14,7 @@ interface STLViewerProps {
 export function STLViewer({
   file,
   modelUrl,
-  color = "#3b82f6", // VisionCraft blue
+  color = "#3b82f6", // Vision Craft blue
   className = "w-full h-full min-h-[500px]",
 }: STLViewerProps) {
   const containerRef = useRef<HTMLDivElement>(null);

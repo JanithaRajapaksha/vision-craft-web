@@ -1100,7 +1100,7 @@ export default function EngineeringPCBPage() {
               <a
                 href={buildWhatsAppUrl(
                   [
-                    `*VisionCraft PCB Quote Request*`,
+                    `*Vision Craft PCB Quote Request*`,
                     `Reference: *${createdQuotation.quotation_number}*`,
                     `Name: ${createdQuotation.customer_name}`,
                     createdQuotation.customer_phone ? `Phone: ${createdQuotation.customer_phone}` : null,
@@ -1110,7 +1110,7 @@ export default function EngineeringPCBPage() {
                     analysis ? `Size / Area: ${analysis.width_mm} × ${analysis.length_mm} mm (${analysis.area_cm2} cm²)` : null,
                     createdQuotation.notes ? `Notes: ${createdQuotation.notes}` : null,
                     ``,
-                    `Hi VisionCraft, I just submitted a single-sided PCB quote request. Please send me the final price!`,
+                    `Hi Vision Craft, I just submitted a single-sided PCB quote request. Please send me the final price!`,
                   ]
                     .filter(Boolean)
                     .join("\n"),

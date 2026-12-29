@@ -1,4 +1,4 @@
-# VisionCraft Shared Accounts: Splitwise-style Implementation Plan
+# Vision Craft Shared Accounts: Splitwise-style Implementation Plan
 
 **For:** Antigravity (coding agent)
 **Input:** `ACCOUNTING_ALGORITHMS.md` (current behaviour) and the code in `back-end/app/modules/`

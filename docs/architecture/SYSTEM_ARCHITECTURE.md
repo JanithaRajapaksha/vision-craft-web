@@ -1,7 +1,7 @@
-# VisionCraft OS – Complete Business Management System
+# Vision Craft OS – Complete Business Management System
 ## System Architecture & Technical Specification
 
-**Company:** VisionCraft  
+**Company:** Vision Craft  
 **Target Platform:** Engineering & Manufacturing Business (FDM 3D Printing, PCB Fabrication, Electronics Prototyping, Engineering Services)  
 **Founders:** 4 Co-Founders (Janitha, Lalitha, Thakshila, Melanka)  
 **Primary Currency:** Sri Lankan Rupees (LKR)  
@@ -27,7 +27,7 @@ A comprehensive inspection of the host environment `/home/janitha/vision-craft-w
 
 ## 2. High-Level System Architecture
 
-VisionCraft OS is designed as a **Modular Monolith** with clean domain separation. Rather than distributing business domains across microservices—which introduces complex 2-phase commits, network latency, and distributed financial reconciliation risks—a modular monolith ensures **strict ACID transactional integrity** across quotations, inventory consumption, invoices, and the double-entry ledger.
+Vision Craft OS is designed as a **Modular Monolith** with clean domain separation. Rather than distributing business domains across microservices—which introduces complex 2-phase commits, network latency, and distributed financial reconciliation risks—a modular monolith ensures **strict ACID transactional integrity** across quotations, inventory consumption, invoices, and the double-entry ledger.
 
 ```mermaid
 flowchart TB

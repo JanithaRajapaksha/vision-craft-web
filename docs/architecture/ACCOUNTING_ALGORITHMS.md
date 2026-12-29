@@ -1,19 +1,19 @@
-# VisionCraft Accounting & Four-Founder Financial Algorithms
+# Vision Craft Accounting & Four-Founder Financial Algorithms
 
-This document describes the current accounting, double-entry ledger, founder financial position, inter-founder settlement, customer payment collection, and periodic income/expense algorithms implemented in the VisionCraft backend (`back-end/app/modules/`).
+This document describes the current accounting, double-entry ledger, founder financial position, inter-founder settlement, customer payment collection, and periodic income/expense algorithms implemented in the Vision Craft backend (`back-end/app/modules/`).
 
 ---
 
 ## 1. Architecture Overview
 
-VisionCraft uses a **hybrid two-layer financial architecture**:
+Vision Craft uses a **hybrid two-layer financial architecture**:
 
 1. **Double-Entry General Ledger (`accounting` module)**
    - Enforces `Sum(Debits) == Sum(Credits) > 0` for every posted `JournalEntry`.
    - Tracks `Account` balances (`ASSET`, `LIABILITY`, `EQUITY`, `REVENUE`, `EXPENSE`) in LKR (`Numeric(15, 2)`).
    - Supports immutable posted entries with compensatory reversal entries.
 2. **Four-Founder Operational & Equalization Layer (`founders` + `commercial` modules)**
-   - VisionCraft is operated by **4 equal co-founders** (25.00% ownership & 25.00% profit share each: Janitha, Lalitha, Thakshila, Melanka).
+   - Vision Craft is operated by **4 equal co-founders** (25.00% ownership & 25.00% profit share each: Janitha, Lalitha, Thakshila, Melanka).
    - There is **no separate business bank account or corporate capital pool** in the operational workflow; the four founders hold cash collected from customers, pay business expenses out-of-pocket, contribute/withdraw funds, and equalize balances directly among themselves.
 
 ---

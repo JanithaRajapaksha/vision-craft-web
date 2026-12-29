@@ -354,7 +354,7 @@ async def generate_and_slice_sample_cube(
         ((size_mm,0,0), (size_mm,0,size_mm), (size_mm,size_mm,size_mm)),
     ]
 
-    header = b"VisionCraft 20mm Calibration Cube STL" + b"\x00" * (80 - len("VisionCraft 20mm Calibration Cube STL"))
+    header = b"Vision Craft 20mm Calibration Cube STL" + b"\x00" * (80 - len("Vision Craft 20mm Calibration Cube STL"))
     cube_bytes = bytearray(header)
     cube_bytes.extend(struct.pack("<I", len(triangles)))
     for v1, v2, v3 in triangles:

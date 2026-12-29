@@ -186,7 +186,7 @@ export async function sendInvoiceToWhatsApp(options: {
   return sharePdfBlobToWhatsApp({
     pdfBlob,
     filename,
-    title: `VisionCraft ${documentTitle} ${invoiceNumber}`,
+    title: `Vision Craft ${documentTitle} ${invoiceNumber}`,
     message,
     phone,
   });

@@ -633,7 +633,7 @@ export default function OrdersPage() {
           </div>
           <h2 className="text-2xl font-bold mb-2">Access Restricted</h2>
           <p className="text-slate-400 text-sm mb-6">
-            Production Orders & Commercial Management is reserved exclusively for VisionCraft Co-Founders.
+            Production Orders & Commercial Management is reserved exclusively for Vision Craft Co-Founders.
           </p>
           <div className="flex flex-col gap-3">
             <Link
@@ -1405,7 +1405,7 @@ export default function OrdersPage() {
                 },
               ];
         const quoteMessage = [
-          `*VisionCraft Quotation*`,
+          `*Vision Craft Quotation*`,
           `Ref: *${viewQuote.reference}*`,
           `Customer: ${viewQuote.customerName}`,
           `Item: ${viewQuote.itemTitle}`,
@@ -1415,7 +1415,7 @@ export default function OrdersPage() {
           ...(q.price_revision_notes ? [`Notes: ${q.price_revision_notes}`] : []),
           ``,
           `Please reply to confirm this quote so we can proceed and issue your invoice.`,
-          `Thank you for choosing VisionCraft!`,
+          `Thank you for choosing Vision Craft!`,
         ].join("\n");
 
         return (
@@ -1445,7 +1445,7 @@ export default function OrdersPage() {
                       <div className="flex flex-col">
                         <Image
                           src="/logo.png"
-                          alt="VisionCraft"
+                          alt="Vision Craft"
                           width={175}
                           height={84}
                           className="object-contain"
@@ -1625,7 +1625,7 @@ export default function OrdersPage() {
                           const result = await sharePdfFileOnly({
                             pdfBlob: readyQuotePdf,
                             filename: `${viewQuote.reference}.pdf`,
-                            title: `VisionCraft Quotation ${viewQuote.reference}`,
+                            title: `Vision Craft Quotation ${viewQuote.reference}`,
                           });
                           if (result === "downloaded") {
                             setQuoteShareHint(
@@ -1727,7 +1727,7 @@ export default function OrdersPage() {
               </div>
 
               <div className="p-4 sm:p-6 overflow-auto bg-slate-100">
-                {/* Template-matched VisionCraft A4 Invoice Document */}
+                {/* Template-matched Vision Craft A4 Invoice Document */}
                 <div
                   ref={invoiceSheetRef}
                   className="invoice-print-sheet w-[210mm] min-w-[210mm] min-h-[297mm] mx-auto border-2 border-slate-800 p-10 text-xs text-slate-900 bg-white shadow-sm flex flex-col justify-between box-border"
@@ -1738,7 +1738,7 @@ export default function OrdersPage() {
                     <div className="flex flex-col">
                       <Image
                         src="/logo.png"
-                        alt="VisionCraft"
+                        alt="Vision Craft"
                         width={175}
                         height={84}
                         className="object-contain"
@@ -1912,7 +1912,7 @@ export default function OrdersPage() {
                     <a
                       href={buildWhatsAppUrl(
                         [
-                          `*VisionCraft Pro Forma Invoice*`,
+                          `*Vision Craft Pro Forma Invoice*`,
                           `Invoice No: *${viewInvoice.invoice_number}*`,
                           `Date: ${issueDateStr}`,
                           `Customer: ${viewInvoice.customer_name}`,
@@ -1955,7 +1955,7 @@ export default function OrdersPage() {
                           const result = await sharePdfFileOnly({
                             pdfBlob: readyInvoicePdf,
                             filename: `${viewInvoice.invoice_number}.pdf`,
-                            title: `VisionCraft Invoice ${viewInvoice.invoice_number}`,
+                            title: `Vision Craft Invoice ${viewInvoice.invoice_number}`,
                           });
                           if (result === "downloaded") {
                             setInvoiceShareHint(
