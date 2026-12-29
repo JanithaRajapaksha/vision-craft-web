@@ -46,10 +46,10 @@ export default function HomePage() {
   const services = [
     {
       title: "3D Printing Services",
-      image: "/images/showcase_3dprint.jpg",
-      tag: "FDM Manufacturing",
+      image: "/images/showcase_3dprint.webp",
+      tag: "3D Printing",
       description:
-        "High-precision FDM 3D printing for functional prototypes, mechanical replacement parts, and low-volume production batches. Printed in PLA+, PETG, ABS, and TPU flexible filaments.",
+        "High-precision 3D printing for functional prototypes, mechanical replacement parts, and low-volume production batches. Printed in PLA+, PETG, ABS, and TPU flexible filaments.",
       link: "/3d-printing",
       cta: "Launch 3D Slicer",
       bullets: [
@@ -60,7 +60,7 @@ export default function HomePage() {
     },
     {
       title: "PCB Printing (CNC Circuit Milling)",
-      image: "/images/showcase_pcb.jpg",
+      image: "/images/showcase_pcb.webp",
       tag: "Hardware Prototyping",
       description:
         "Precision CNC circuit isolation milling on single-sided copper-clad boards with drill routing for rapid electronics prototyping without waiting weeks for overseas shipping.",
@@ -74,7 +74,7 @@ export default function HomePage() {
     },
     {
       title: "Custom Enclosures & Casings",
-      image: "/images/showcase_enclosure.jpg",
+      image: "/images/showcase_enclosure.webp",
       tag: "Product Packaging",
       description:
         "Precision-fitted custom enclosures designed specifically for your PCBs, sensors, relays, IoT nodes, and mechanical assemblies with screw mounts, snap-fits, and cable grommets.",
@@ -88,7 +88,7 @@ export default function HomePage() {
     },
     {
       title: "Electronic Projects & Prototyping",
-      image: "/images/showcase_electronics.jpg",
+      image: "/images/showcase_electronics.webp",
       tag: "Embedded Systems",
       description:
         "End-to-end engineering support for student and industrial electronics projects. From circuit design and component selection to embedded firmware and full system integration.",
@@ -102,7 +102,7 @@ export default function HomePage() {
     },
     {
       title: "3D CAD Modelling & Design Assistance",
-      image: "/images/showcase_cad.jpg",
+      image: "/images/showcase_cad.webp",
       tag: "CAD Engineering",
       description:
         "Parametric CAD modeling, reverse engineering from physical components, STL polygon mesh fixing, and Design for Additive Manufacturing (DFAM) optimization.",
@@ -116,7 +116,7 @@ export default function HomePage() {
     },
     {
       title: "Crafts, Architectural & Decorative Prints",
-      image: "/images/showcase_model.jpg",
+      image: "/images/showcase_model.webp",
       tag: "Custom Fabrication",
       description:
         "Precision architectural scale models, artistic creations, customized company nameplates, trophies, and intricate decorative prints manufactured with immaculate surface finish.",
@@ -142,7 +142,7 @@ export default function HomePage() {
       >
         <div className="relative w-7 h-7 flex items-center justify-center">
           <Image
-            src="/images/whatsapp.png"
+            src="/images/whatsapp.webp"
             alt="WhatsApp"
             width={28}
             height={28}
@@ -158,8 +158,8 @@ export default function HomePage() {
       <header className="sticky top-0 z-40 bg-slate-950/85 backdrop-blur-md border-b border-slate-800/80">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-20 flex items-center justify-between">
           {/* Logo & Brand Identity */}
-          <Link href="/" className="flex items-center space-x-3 group">
-            <div className="w-11 h-11 rounded-xl bg-slate-900 border border-slate-700/80 p-1 flex items-center justify-center shadow-lg group-hover:border-blue-500 transition-colors">
+          <Link href="/" className="flex items-center space-x-3 group shrink-0">
+            <div className="w-11 h-11 rounded-xl bg-slate-900 border border-slate-700/80 p-1 flex items-center justify-center shadow-lg group-hover:border-blue-500 transition-colors shrink-0">
               <Image
                 src="/logo-icon.png"
                 alt="Vision Craft Logo"
@@ -172,14 +172,14 @@ export default function HomePage() {
               <span className="text-xl font-extrabold tracking-tight text-white block leading-none">
                 Vision <span className="text-blue-500">Craft</span>
               </span>
-              <span className="text-[11px] text-slate-400 font-medium block mt-1">
-                Engineering & FDM Sri Lanka
+              <span className="text-[10px] text-slate-400 font-medium block mt-1 leading-tight max-w-[210px]">
+                3D Printing, PCB Design & Engineering Projects | Sri Lanka
               </span>
             </div>
           </Link>
 
           {/* Desktop Navigation Links */}
-          <nav className="hidden lg:flex items-center space-x-8 text-sm font-medium text-slate-300">
+          <nav className="hidden lg:flex items-center space-x-5 xl:space-x-7 text-sm font-medium text-slate-300">
             <a href="#services" className="hover:text-blue-400 transition-colors">
               Services
             </a>
@@ -365,12 +365,12 @@ export default function HomePage() {
 
           {/* Main Headline */}
           <h1 className="text-4xl sm:text-5xl md:text-6xl font-black tracking-tight text-white max-w-4xl mx-auto leading-tight">
-            Engineering-Grade <span className="text-transparent bg-clip-text bg-gradient-to-r from-blue-400 via-blue-500 to-indigo-400">3D Printing</span> & CNC PCB Milling
+            Engineering-Grade <span className="text-transparent bg-clip-text bg-gradient-to-r from-blue-400 via-blue-500 to-indigo-400">3D Printing</span> & <span className="text-transparent bg-clip-text bg-gradient-to-r from-emerald-400 via-emerald-500 to-teal-400">PCB Fabrication</span>
           </h1>
 
           {/* Tagline */}
           <p className="mt-4 text-base sm:text-lg font-medium text-slate-300 max-w-2xl mx-auto">
-            Custom 3D Printing, Enclosures, Precision CNC PCB Prototyping & Embedded Hardware in Sri Lanka.
+            Custom 3D Printing, Enclosures, Precision PCB Fabrication & Embedded Hardware in Sri Lanka.
           </p>
 
           <p className="mt-2 text-xs sm:text-sm text-slate-400 max-w-xl mx-auto">
@@ -408,7 +408,7 @@ export default function HomePage() {
           <div className="mt-16 grid grid-cols-2 md:grid-cols-4 gap-4 max-w-4xl mx-auto pt-8 border-t border-slate-800/80">
             <div className="p-4 rounded-xl bg-slate-900/60 border border-slate-800/70">
               <span className="text-2xl font-black text-white block">3 Hubs</span>
-              <span className="text-xs text-slate-400 block mt-0.5">Rathmalana • Galle • Wadduwa</span>
+              <span className="text-xs text-slate-400 block mt-0.5">Wadduwa • Rathmalana • Galle</span>
             </div>
             <div className="p-4 rounded-xl bg-slate-900/60 border border-slate-800/70">
               <span className="text-2xl font-black text-blue-400 block">0.1 - 0.3mm</span>
@@ -446,32 +446,32 @@ export default function HomePage() {
               {
                 title: "Custom Sensor Housing & Box",
                 category: "Custom Enclosure",
-                image: "/images/custom_enclosures.png",
+                image: "/images/custom_enclosures.webp",
               },
               {
                 title: "Electronic Hardware Development",
                 category: "Electronics",
-                image: "/images/electronic_projects.jpg",
+                image: "/images/electronic_projects.webp",
               },
               {
                 title: "Precision PCB Prototyping",
                 category: "PCB Engineering",
-                image: "/images/pcb_services.png",
+                image: "/images/pcb_services.webp",
               },
               {
                 title: "Additive Functional Prototype",
                 category: "3D Printing",
-                image: "/images/3d_printing_services.png",
+                image: "/images/3d_printing_services.webp",
               },
               {
                 title: "CAD Mesh Optimization & Design",
                 category: "Design Assistance",
-                image: "/images/design_assistance.png",
+                image: "/images/design_assistance.webp",
               },
               {
                 title: "Architectural & Creative Model",
                 category: "Crafts & Models",
-                image: "/images/crafts_decorative_prints.png",
+                image: "/images/crafts_decorative_prints.webp",
               },
             ].map((item, idx) => (
               <div
@@ -573,13 +573,13 @@ export default function HomePage() {
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-12 items-center">
             <div>
               <span className="text-xs font-bold text-blue-400 uppercase tracking-wider block mb-2">
-                Workshop & Laboratory
+                Materials & Capabilities
               </span>
               <h2 className="text-3xl sm:text-4xl font-extrabold text-white tracking-tight mb-4">
-                Advanced Workshop Equipment & Materials
+                Engineering Materials & Fabrication Capabilities
               </h2>
               <p className="text-xs sm:text-sm text-slate-400 leading-relaxed mb-6">
-                Unlike consumer hobbyists, Vision Craft maintains an industrial-grade additive manufacturing farm and electronics lab. We specialize in selecting the exact thermopolymer and layout density required for your mechanical stress, temperature, or UV exposure constraints.
+                Vision Craft helps you choose the right thermopolymer, infill density, and PCB fabrication method for your mechanical strength, temperature, or UV exposure requirements.
               </p>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -596,7 +596,7 @@ export default function HomePage() {
                 <div className="p-4 bg-slate-900 border border-slate-800 rounded-xl">
                   <div className="flex items-center space-x-2 text-emerald-400 font-bold text-xs mb-1">
                     <Cpu className="w-4 h-4" />
-                    <span>CNC PCB Milling</span>
+                    <span>PCB Fabrication</span>
                   </div>
                   <p className="text-[11px] text-slate-400">
                     High-RPM spindle isolation routing for copper FR4 clad boards with Excellon drill hole punching for immediate through-hole soldering.
@@ -698,75 +698,7 @@ export default function HomePage() {
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-            {/* Rathmalana Main Office */}
-            <div className="bg-slate-900 border-2 border-blue-600/60 rounded-2xl p-6 shadow-xl relative flex flex-col justify-between">
-              <div>
-                <div className="flex items-center space-x-2 text-blue-400 text-xs font-bold uppercase tracking-wider mb-2">
-                  <MapPin className="w-4 h-4" />
-                  <span>Main Office & Primary Farm</span>
-                </div>
-                <h3 className="text-xl font-extrabold text-white mb-2">Rathmalana</h3>
-                <p className="text-xs text-slate-300 mb-4">
-                  47/2, Kandawala Rd, Rathmalana, Western Province.
-                </p>
-
-                <div className="h-44 w-full rounded-xl overflow-hidden mb-4 border border-slate-700">
-                  <iframe
-                    title="Vision Craft Rathmalana Location Map"
-                    src="https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d3961.2686447895744!2d79.88621607475849!3d6.855878893150684!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x3ae25a4e8e0e8e8f%3A0x0!2zNsKwNTEnMjEuMiJOIDc5wrA1MyczMy4xIkU!5e0!3m2!1sen!2slk!4v1234567890"
-                    className="w-full h-full border-0"
-                    loading="lazy"
-                  />
-                </div>
-              </div>
-
-              <a
-                href="https://wa.me/94754339117?text=Hi!%20I'd%20like%20to%20visit%20your%20Rathmalana%20office"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="w-full py-2.5 px-4 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-semibold transition flex items-center justify-center space-x-2"
-              >
-                <Phone className="w-3.5 h-3.5" />
-                <span>+94 75 433 9117 (WhatsApp)</span>
-              </a>
-            </div>
-
-            {/* Galle Branch */}
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-md flex flex-col justify-between">
-              <div>
-                <div className="flex items-center space-x-2 text-slate-400 text-xs font-bold uppercase tracking-wider mb-2">
-                  <MapPin className="w-4 h-4 text-blue-400" />
-                  <span>Southern Province Hub</span>
-                </div>
-                <h3 className="text-xl font-extrabold text-white mb-2">Galle</h3>
-                <p className="text-xs text-slate-300 mb-6">
-                  384, 185 Wakwella Rd, Galle, Southern Province.
-                </p>
-
-                <div className="space-y-3 bg-slate-950 p-4 rounded-xl border border-slate-800/80 mb-6 text-xs text-slate-400">
-                  <div className="flex items-center space-x-2">
-                    <Clock className="w-4 h-4 text-blue-400" />
-                    <span>Mon - Sun: 9:00 AM - 6:00 PM</span>
-                  </div>
-                  <div className="flex items-center space-x-2">
-                    <Truck className="w-4 h-4 text-emerald-400" />
-                    <span>Southern express courier collection</span>
-                  </div>
-                </div>
-              </div>
-
-              <a
-                href="https://wa.me/94752585027?text=Hi!%20I'd%20like%20to%20contact%20your%20Galle%20location"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="w-full py-2.5 px-4 bg-slate-800 hover:bg-emerald-600 text-slate-200 hover:text-white rounded-xl text-xs font-semibold transition flex items-center justify-center space-x-2"
-              >
-                <Phone className="w-3.5 h-3.5" />
-                <span>+94 75 258 5027 (WhatsApp)</span>
-              </a>
-            </div>
-
-            {/* Wadduwa Hub */}
+            {/* 1. Wadduwa Hub */}
             <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-md flex flex-col justify-between">
               <div>
                 <div className="flex items-center space-x-2 text-slate-400 text-xs font-bold uppercase tracking-wider mb-2">
@@ -794,10 +726,80 @@ export default function HomePage() {
                 href="https://wa.me/94754339117?text=Hi!%20I'd%20like%20to%20visit%20your%20Wadduwa%20location"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="w-full py-2.5 px-4 bg-slate-800 hover:bg-emerald-600 text-slate-200 hover:text-white rounded-xl text-xs font-semibold transition flex items-center justify-center space-x-2"
+                className="w-full py-2.5 px-4 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-semibold transition flex items-center justify-center space-x-2"
               >
                 <Phone className="w-3.5 h-3.5" />
                 <span>+94 75 433 9117 (WhatsApp)</span>
+              </a>
+            </div>
+
+            {/* 2. Rathmalana Hub */}
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-md flex flex-col justify-between">
+              <div>
+                <div className="flex items-center space-x-2 text-slate-400 text-xs font-bold uppercase tracking-wider mb-2">
+                  <MapPin className="w-4 h-4 text-blue-400" />
+                  <span>Colombo District Hub</span>
+                </div>
+                <h3 className="text-xl font-extrabold text-white mb-2">Rathmalana</h3>
+                <p className="text-xs text-slate-300 mb-4">
+                  47B, Kandawala Rd, Rathmalana, Western Province.
+                </p>
+
+                <div className="h-44 w-full rounded-xl overflow-hidden mb-4 border border-slate-700">
+                  <iframe
+                    title="Vision Craft Rathmalana Location Map"
+                    src="https://www.google.com/maps/embed?pb=!1m18!1m12!1m3!1d3961.63330523647!2d79.88163777499543!3d6.814377693183299!2m3!1f0!2f0!3f0!3m2!1i1024!2i768!4f13.1!3m3!1m2!1s0x3ae25ad2cab85325%3A0x7d64f8d86531c03e!2s47b%20Kandawala%20Road%2C%20Dehiwala-Mount%20Lavinia!5e0!3m2!1sen!2slk!4v1798521514690!5m2!1sen!2slk"
+                    className="w-full h-full border-0"
+                    allowFullScreen
+                    loading="lazy"
+                    referrerPolicy="strict-origin-when-cross-origin"
+                  />
+                </div>
+              </div>
+
+              <a
+                href="https://wa.me/94717229083?text=Hi!%20I'd%20like%20to%20visit%20your%20Rathmalana%20location"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full py-2.5 px-4 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-semibold transition flex items-center justify-center space-x-2"
+              >
+                <Phone className="w-3.5 h-3.5" />
+                <span>+94 71 722 9083 (WhatsApp)</span>
+              </a>
+            </div>
+
+            {/* 3. Galle Branch */}
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-md flex flex-col justify-between">
+              <div>
+                <div className="flex items-center space-x-2 text-slate-400 text-xs font-bold uppercase tracking-wider mb-2">
+                  <MapPin className="w-4 h-4 text-blue-400" />
+                  <span>Southern Province Hub</span>
+                </div>
+                <h3 className="text-xl font-extrabold text-white mb-2">Galle</h3>
+                <p className="text-xs text-slate-300 mb-6">
+                  384, 185 Wakwella Rd, Galle, Southern Province.
+                </p>
+
+                <div className="space-y-3 bg-slate-950 p-4 rounded-xl border border-slate-800/80 mb-6 text-xs text-slate-400">
+                  <div className="flex items-center space-x-2">
+                    <Clock className="w-4 h-4 text-blue-400" />
+                    <span>Mon - Sun: 9:00 AM - 6:00 PM</span>
+                  </div>
+                  <div className="flex items-center space-x-2">
+                    <Truck className="w-4 h-4 text-emerald-400" />
+                    <span>Southern express courier collection</span>
+                  </div>
+                </div>
+              </div>
+
+              <a
+                href="https://wa.me/94752585027?text=Hi!%20I'd%20like%20to%20contact%20your%20Galle%20location"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full py-2.5 px-4 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-semibold transition flex items-center justify-center space-x-2"
+              >
+                <Phone className="w-3.5 h-3.5" />
+                <span>+94 75 258 5027 (WhatsApp)</span>
               </a>
             </div>
           </div>
@@ -811,7 +813,7 @@ export default function HomePage() {
             Ready to Build Your Engineering Prototype?
           </h2>
           <p className="text-xs sm:text-sm text-slate-400 max-w-xl mx-auto mb-8">
-            Upload your STL models for instant pricing, test your PCB drill hits with our RS-274X viewer, or message our engineers directly.
+            Upload your STL models for instant pricing, preview your PCB designs, or message our engineers directly.
           </p>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-10">
@@ -857,7 +859,7 @@ export default function HomePage() {
               className="px-6 py-3 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs sm:text-sm rounded-xl shadow-lg transition flex items-center space-x-2"
             >
               <Image
-                src="/images/whatsapp.png"
+                src="/images/whatsapp.webp"
                 alt=""
                 width={18}
                 height={18}

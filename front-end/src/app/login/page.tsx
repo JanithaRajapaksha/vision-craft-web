@@ -1,10 +1,11 @@
 "use client";
 
-import { useState, useEffect, Suspense } from "react";
+import { useState, useEffect, useCallback, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
-import { setAuthSession, getStoredUser, isFounder } from "@/lib/auth";
+import { AuthUser, setAuthSession, getStoredUser, isFounder } from "@/lib/auth";
+import { GoogleSignInButton } from "@/components/auth/google-sign-in-button";
 import {
   LogIn,
   Mail,
@@ -79,6 +80,23 @@ function LoginForm() {
     setPassword(founderPassword);
   };
 
+  const handleGoogleSuccess = useCallback(
+    (user: AuthUser) => {
+      if (redirectPath) {
+        router.push(redirectPath);
+      } else if (user.role === "FOUNDER" || user.role === "SUPER_ADMIN") {
+        router.push("/admin");
+      } else {
+        router.push("/portal");
+      }
+    },
+    [redirectPath, router]
+  );
+
+  const handleGoogleError = useCallback((message: string) => {
+    setErrorMessage(message);
+  }, []);
+
   return (
     <div className="bg-slate-900/90 border border-slate-800 rounded-2xl py-8 px-6 sm:px-8 shadow-2xl backdrop-blur-md">
       {errorMessage && (
@@ -87,6 +105,12 @@ function LoginForm() {
           <span>{errorMessage}</span>
         </div>
       )}
+
+      <GoogleSignInButton
+        text="signin_with"
+        onSuccess={handleGoogleSuccess}
+        onError={handleGoogleError}
+      />
 
       <form onSubmit={handleLogin} className="space-y-4">
         <div>

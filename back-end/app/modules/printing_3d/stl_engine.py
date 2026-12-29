@@ -8,6 +8,9 @@ from typing import Tuple, Dict, Any
 MATERIAL_DENSITIES = {
     "PLA+": 1.24,  # g/cm³ - Vision Craft Primary Material
     "PLA": 1.24,   # g/cm³
+    "PETG": 1.27,  # g/cm³
+    "ABS": 1.04,   # g/cm³
+    "TPU": 1.21,   # g/cm³
 }
 
 
@@ -237,7 +240,10 @@ class STLEngine:
         surface_area_cm2 = mesh_meta["surface_area_cm2"]
         dim_z = mesh_meta["dim_z_mm"]
 
-        density = MATERIAL_DENSITIES.get(material.upper(), 1.24)
+        mat = (material or "PLA+").strip().upper()
+        if mat not in MATERIAL_DENSITIES:
+            mat = "PLA+"
+        density = MATERIAL_DENSITIES[mat]
 
         # Layer Count based on chosen layer height (0.1mm or 0.2mm)
         layer_count = max(1, int(math.ceil(dim_z / lh)))
@@ -278,7 +284,7 @@ class STLEngine:
             "layer_count": layer_count,
             "layer_height_mm": lh,
             "infill_percentage": infill_percentage,
-            "material": "PLA+",
+            "material": mat,
             "filament_grams": Decimal(str(filament_grams)),
             "filament_length_mm": Decimal(str(filament_length_mm)),
             "estimated_duration_seconds": total_duration_sec,

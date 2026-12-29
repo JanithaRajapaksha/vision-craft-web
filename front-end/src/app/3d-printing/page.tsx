@@ -128,10 +128,10 @@ export default function SlicingStudioPage() {
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
 
-  // Vision Craft Parameters: Layer height strictly 0.2 or 0.1, Material strictly PLA+, Rate: 25 LKR/g
+  // Vision Craft Parameters: Layer height 0.2 or 0.1, Materials: PLA+, PETG, ABS, TPU, Rate: 25 LKR/g
   const [layerHeight, setLayerHeight] = useState("0.20");
   const [infillPercentage, setInfillPercentage] = useState(20);
-  const material = "PLA+";
+  const [material, setMaterial] = useState("PLA+");
   const ratePerGram = "25.0";
 
   const [slicingResult, setSlicingResult] = useState<SlicingResult | null>(null);
@@ -466,7 +466,7 @@ _Vision Craft Engineering Solutions, Colombo, Sri Lanka_`;
               </h1>
             </div>
             <div className="hidden sm:flex items-center space-x-2 text-[11px] text-slate-500 font-medium border-l border-slate-200 pl-3">
-              <span>PLA+ only</span>
+              <span>PLA+ • PETG • ABS • TPU</span>
               <span>•</span>
               <span>0.2mm &amp; 0.1mm layers</span>
             </div>
@@ -624,14 +624,21 @@ _Vision Craft Engineering Solutions, Colombo, Sri Lanka_`;
                     </select>
                   </div>
 
-                  {/* Material (Strictly PLA+) */}
+                  {/* Material */}
                   <div>
                     <label className="block font-semibold text-slate-700 mb-1">
                       Material
                     </label>
-                    <div className="p-1.5 bg-slate-100 border border-slate-200 rounded-md text-slate-800 font-semibold text-xs">
-                      PLA+
-                    </div>
+                    <select
+                      value={material}
+                      onChange={(e) => setMaterial(e.target.value)}
+                      className="w-full border border-slate-300 rounded-md p-1.5 bg-white text-slate-800 focus:ring-2 focus:ring-blue-500 font-medium text-xs"
+                    >
+                      <option value="PLA+">PLA+ (Standard)</option>
+                      <option value="PETG">PETG (Durable)</option>
+                      <option value="ABS">ABS (Heat Resistant)</option>
+                      <option value="TPU">TPU (Flexible)</option>
+                    </select>
                   </div>
                 </div>
 

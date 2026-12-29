@@ -1,10 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
-import { setAuthSession } from "@/lib/auth";
+import { AuthUser, setAuthSession } from "@/lib/auth";
+import { GoogleSignInButton } from "@/components/auth/google-sign-in-button";
 import {
   UserPlus,
   Mail,
@@ -74,6 +75,21 @@ export default function RegisterPage() {
     }
   };
 
+  const handleGoogleSuccess = useCallback(
+    (user: AuthUser) => {
+      if (user.role === "FOUNDER" || user.role === "SUPER_ADMIN") {
+        router.push("/admin");
+      } else {
+        router.push("/portal");
+      }
+    },
+    [router]
+  );
+
+  const handleGoogleError = useCallback((message: string) => {
+    setErrorMessage(message);
+  }, []);
+
   return (
     <div className="min-h-screen bg-slate-950 flex flex-col justify-center py-12 sm:px-6 lg:px-8 relative overflow-hidden">
       {/* Ambient background glow */}
@@ -116,6 +132,12 @@ export default function RegisterPage() {
               <span>{errorMessage}</span>
             </div>
           )}
+
+          <GoogleSignInButton
+            text="signup_with"
+            onSuccess={handleGoogleSuccess}
+            onError={handleGoogleError}
+          />
 
           <form onSubmit={handleRegister} className="space-y-4">
             <div>

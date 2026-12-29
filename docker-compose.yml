@@ -48,6 +48,8 @@ services:
       dockerfile: Dockerfile
     container_name: visioncraft_backend
     restart: unless-stopped
+    env_file:
+      - ./back-end/.env
     environment:
       DATABASE_URL: postgresql+asyncpg://visioncraft_admin:visioncraft_secure_pass@postgres:5432/visioncraft_db
       CELERY_BROKER_URL: redis://redis:6379/0

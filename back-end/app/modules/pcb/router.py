@@ -316,7 +316,7 @@ async def create_quotation_from_pcb(
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[Optional[User], Depends(get_optional_user)] = None,
 ):
-    """Creates a quote request for single-sided CNC PCB milling.
+    """Creates a quote request for single-sided PCB fabrication.
 
     Guests & customers submit an unpriced request (PENDING_REVIEW, no price fields returned).
     Internal suggested price from area is stored inside technical_details for founders only.

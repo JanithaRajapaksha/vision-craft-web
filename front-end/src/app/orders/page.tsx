@@ -2146,7 +2146,7 @@ export default function OrdersPage() {
                     Order Review: {selectedReviewOrder.order_number}
                   </h3>
                   <p className="text-xs text-slate-400">
-                    {selectedReviewOrder.order_type === "PCB_PRINTING" ? "Single-Sided CNC PCB Milling" : "FDM 3D Printing"} • Customer: {selectedReviewOrder.customer_name}
+                    {selectedReviewOrder.order_type === "PCB_PRINTING" ? "Single-Sided PCB Fabrication" : "FDM 3D Printing"} • Customer: {selectedReviewOrder.customer_name}
                   </p>
                 </div>
               </div>
