@@ -88,7 +88,18 @@ async def _get_active_founders_for_date(db: AsyncSession, occurred_on: date) -> 
         )
         .order_by(Founder.created_at, Founder.id)
     )
-    return list((await db.execute(stmt)).scalars().all())
+    founders = list((await db.execute(stmt)).scalars().all())
+    if founders:
+        return founders
+
+    # If the event is backdated before all founders' active_from dates (e.g. entered
+    # for a date prior to when accounts were initially seeded), fall back to all active founders.
+    fallback_stmt = (
+        select(Founder)
+        .where(Founder.is_active.is_(True))
+        .order_by(Founder.created_at, Founder.id)
+    )
+    return list((await db.execute(fallback_stmt)).scalars().all())
 
 
 def _compute_shares_cents(
