@@ -591,14 +591,62 @@ async def get_my_personal_summary(
     my_pairs = pairs.get(me.id, {})
     pair_sum_c = sum(my_pairs.values())
 
-    # Cross-check with sum of my shared_event_entries
-    my_net_c = sum(
-        to_cents(Decimal(str(e.net_amount)))
-        for e in all_entries
-        if e.founder_id == me.id
-    )
+    # Net balances across all founders from shared_event_entries
+    net_balances_cents: dict[str, int] = {f.id: 0 for f in founders}
+    for e in all_entries:
+        if e.founder_id in net_balances_cents:
+            net_balances_cents[e.founder_id] += to_cents(Decimal(str(e.net_amount)))
+    my_net_c = net_balances_cents.get(me.id, 0)
     net_dec = from_cents(my_net_c)
     pair_sum_dec = from_cents(pair_sum_c)
+
+    # Simplified group settlement plan (greedy largest-debtor -> largest-creditor)
+    suggested_transfers: list[PairBalanceItem] = []
+    other_group_transfers: list[SettlementTransfer] = []
+    if sum(net_balances_cents.values()) == 0:
+        for from_id, to_id, amt_c in simplify(net_balances_cents):
+            if amt_c <= 0:
+                continue
+            from_name = founder_by_id[from_id].display_name if from_id in founder_by_id else from_id
+            to_name = founder_by_id[to_id].display_name if to_id in founder_by_id else to_id
+            amt_dec = from_cents(amt_c)
+            if to_id == me.id:
+                suggested_transfers.append(
+                    PairBalanceItem(
+                        founder_id=from_id,
+                        display_name=from_name,
+                        amount_lkr=amt_dec,
+                        abs_amount_lkr=amt_dec,
+                        direction="OWED_TO_YOU",
+                        label=f"{from_name} owes you {_format_rs(amt_dec)}",
+                    )
+                )
+            elif from_id == me.id:
+                suggested_transfers.append(
+                    PairBalanceItem(
+                        founder_id=to_id,
+                        display_name=to_name,
+                        amount_lkr=-amt_dec,
+                        abs_amount_lkr=amt_dec,
+                        direction="YOU_OWE",
+                        label=f"You owe {to_name} {_format_rs(amt_dec)}",
+                    )
+                )
+            else:
+                other_group_transfers.append(
+                    SettlementTransfer(
+                        from_founder_id=from_id,
+                        from_founder_name=from_name,
+                        to_founder_id=to_id,
+                        to_founder_name=to_name,
+                        amount_lkr=amt_dec,
+                        description=f"{from_name} pays {to_name} {_format_rs(amt_dec)}",
+                    )
+                )
+    suggested_transfers.sort(key=lambda item: (-abs(item.amount_lkr), item.display_name.lower()))
+    other_group_transfers.sort(
+        key=lambda t: (-t.amount_lkr, t.from_founder_name.lower(), t.to_founder_name.lower())
+    )
 
     if my_net_c > 0:
         status_str = "TO_RECEIVE"
@@ -819,6 +867,8 @@ async def get_my_personal_summary(
         status=status_str,
         pair_balances=pair_items,
         pair_sum_lkr=pair_sum_dec,
+        suggested_transfers=suggested_transfers,
+        other_group_transfers=other_group_transfers,
         activity=activity,
     )
 

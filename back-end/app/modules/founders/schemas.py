@@ -229,6 +229,8 @@ class FounderPersonalSummary(BaseModel):
     status: str  # "TO_RECEIVE" | "TO_PAY" | "SETTLED"
     pair_balances: List[PairBalanceItem] = []
     pair_sum_lkr: Decimal = Decimal("0.00")
+    suggested_transfers: List[PairBalanceItem] = []
+    other_group_transfers: List[SettlementTransfer] = []
     activity: List[PersonalActivityItem] = []
 
 

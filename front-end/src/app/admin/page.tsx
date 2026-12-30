@@ -54,6 +54,15 @@ interface PersonalActivityItem {
   source_id: string;
 }
 
+interface SettlementTransferItem {
+  from_founder_id: string;
+  from_founder_name: string;
+  to_founder_id: string;
+  to_founder_name: string;
+  amount_lkr: string;
+  description: string;
+}
+
 interface FounderPersonalSummary {
   founder_id: string;
   user_id: string;
@@ -63,6 +72,8 @@ interface FounderPersonalSummary {
   status: "TO_RECEIVE" | "TO_PAY" | "SETTLED";
   pair_balances: PairBalanceItem[];
   pair_sum_lkr: string;
+  suggested_transfers?: PairBalanceItem[];
+  other_group_transfers?: SettlementTransferItem[];
   activity: PersonalActivityItem[];
 }
 
@@ -133,6 +144,7 @@ export default function AccountsPage() {
   const [orders, setOrders] = useState<PayableOrder[]>([]);
   const [paymentReceipts, setPaymentReceipts] = useState<PaymentReceiptItem[]>([]);
   const [visibleActivityCount, setVisibleActivityCount] = useState(INITIAL_ACTIVITY_COUNT);
+  const [showRawBreakdown, setShowRawBreakdown] = useState(false);
   const [loading, setLoading] = useState(true);
   const [accessDenied, setAccessDenied] = useState(false);
   const [feedbackMessage, setFeedbackMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
@@ -530,61 +542,133 @@ export default function AccountsPage() {
             </div>
           </div>
 
-          {/* Who Owes Me / Whom I Owe */}
+          {/* Simplified Balances & Group Transfers */}
           <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-            <div className="px-4 py-3 border-b border-slate-100">
+            <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between gap-2">
               <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600">
                 Balances
               </h3>
-            </div>
-            <div className="divide-y divide-slate-100">
-              {!mySummary || mySummary.pair_balances.length === 0 ? (
-                <p className="px-4 py-5 text-xs text-slate-500 text-center">
-                  All caught up with your co-founders.
-                </p>
-              ) : (
-                mySummary.pair_balances.map((pair) => {
-                  const owedToYou = pair.direction === "OWED_TO_YOU";
-                  return (
-                    <div
-                      key={pair.founder_id}
-                      className="px-4 py-3 flex items-center justify-between gap-3"
-                    >
-                      <div className="flex items-center space-x-2.5 min-w-0">
-                        <span
-                          className={`w-2 h-2 rounded-full shrink-0 ${
-                            owedToYou ? "bg-emerald-500" : "bg-orange-500"
-                          }`}
-                        />
-                        <span
-                          className={`text-sm font-semibold truncate ${
-                            owedToYou ? "text-emerald-700" : "text-orange-600"
-                          }`}
-                        >
-                          {pair.label}
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          openSettleModal({
-                            fromId: owedToYou ? pair.founder_id : mySummary.founder_id,
-                            toId: owedToYou ? mySummary.founder_id : pair.founder_id,
-                            amount: pair.abs_amount_lkr,
-                            description: owedToYou
-                              ? `${pair.display_name} to ${mySummary.display_name}`
-                              : `${mySummary.display_name} to ${pair.display_name}`,
-                          })
-                        }
-                        className="px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-800 cursor-pointer shrink-0"
-                      >
-                        Settle up
-                      </button>
-                    </div>
-                  );
-                })
+              {mySummary && mySummary.pair_balances.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowRawBreakdown((v) => !v)}
+                  className="text-[11px] font-medium text-slate-500 hover:text-slate-800 underline underline-offset-2 cursor-pointer"
+                >
+                  {showRawBreakdown ? "Hide full breakdown" : "Show full breakdown"}
+                </button>
               )}
             </div>
+            <div className="divide-y divide-slate-100">
+              {(() => {
+                const myTransfers =
+                  mySummary?.suggested_transfers ?? mySummary?.pair_balances ?? [];
+                const otherTransfers = mySummary?.other_group_transfers ?? [];
+
+                if (!mySummary || (myTransfers.length === 0 && otherTransfers.length === 0)) {
+                  return (
+                    <p className="px-4 py-5 text-xs text-slate-500 text-center">
+                      All caught up with your co-founders.
+                    </p>
+                  );
+                }
+
+                return (
+                  <>
+                    {myTransfers.length === 0 ? (
+                      <p className="px-4 py-3 text-xs text-slate-500">
+                        You are all settled up.
+                      </p>
+                    ) : (
+                      myTransfers.map((pair) => {
+                        const owedToYou = pair.direction === "OWED_TO_YOU";
+                        return (
+                          <div
+                            key={pair.founder_id}
+                            className="px-4 py-3 flex items-center justify-between gap-3"
+                          >
+                            <div className="flex items-center space-x-2.5 min-w-0">
+                              <span
+                                className={`w-2 h-2 rounded-full shrink-0 ${
+                                  owedToYou ? "bg-emerald-500" : "bg-orange-500"
+                                }`}
+                              />
+                              <span
+                                className={`text-sm font-semibold truncate ${
+                                  owedToYou ? "text-emerald-700" : "text-orange-600"
+                                }`}
+                              >
+                                {pair.label}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openSettleModal({
+                                  fromId: owedToYou ? pair.founder_id : mySummary.founder_id,
+                                  toId: owedToYou ? mySummary.founder_id : pair.founder_id,
+                                  amount: pair.abs_amount_lkr,
+                                  description: owedToYou
+                                    ? `${pair.display_name} to ${mySummary.display_name}`
+                                    : `${mySummary.display_name} to ${pair.display_name}`,
+                                })
+                              }
+                              className="px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-800 cursor-pointer shrink-0"
+                            >
+                              Settle up
+                            </button>
+                          </div>
+                        );
+                      })
+                    )}
+
+                    {otherTransfers.length > 0 && (
+                      <div className="px-4 py-2.5 bg-slate-50/60 space-y-1.5">
+                        <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                          Other group transfers
+                        </p>
+                        {otherTransfers.map((t, idx) => (
+                          <div
+                            key={`${t.from_founder_id}-${t.to_founder_id}-${idx}`}
+                            className="flex items-center justify-between text-xs text-slate-500 gap-2"
+                          >
+                            <span className="truncate">
+                              {t.from_founder_name} pays {t.to_founder_name}
+                            </span>
+                            <span className="font-mono shrink-0">{formatLKR(t.amount_lkr)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
+            </div>
+
+            {showRawBreakdown && mySummary && mySummary.pair_balances.length > 0 && (
+              <div className="border-t border-slate-200 bg-slate-50 px-4 py-3 space-y-2">
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                  Unsimplified pair-by-pair breakdown
+                </p>
+                <div className="space-y-1">
+                  {mySummary.pair_balances.map((pair) => (
+                    <div
+                      key={`raw-${pair.founder_id}`}
+                      className="flex items-center justify-between text-xs text-slate-600 gap-2"
+                    >
+                      <span>{pair.label}</span>
+                      <span
+                        className={`font-mono font-medium shrink-0 ${
+                          pair.direction === "OWED_TO_YOU" ? "text-emerald-700" : "text-orange-600"
+                        }`}
+                      >
+                        {pair.direction === "OWED_TO_YOU" ? "+" : "-"}
+                        {formatLKR(pair.abs_amount_lkr)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Recent Activity with Load More */}
