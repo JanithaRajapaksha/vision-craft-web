@@ -144,7 +144,21 @@ async def seed_database():
             session.add(admin)
 
         # 3. Seed 4 Partners (Janitha, Lalitha, Thakshila, Melanka)
+        # Check by existing Founder (display_name or payable_account_id) AND email so
+        # renaming a founder's login email/username (e.g. JanithaR) never creates duplicates.
         for p in PARTNERS:
+            payable_acc = account_map[p["payable_code"]]
+            existing_founder = (
+                await session.execute(
+                    select(Founder).where(
+                        (Founder.payable_account_id == payable_acc.id)
+                        | (Founder.display_name == p["name"])
+                    ).limit(1)
+                )
+            ).scalar_one_or_none()
+            if existing_founder:
+                continue
+
             u_res = await session.execute(select(User).where(User.email == p["email"]))
             user = u_res.scalar_one_or_none()
             if not user:
@@ -166,7 +180,7 @@ async def seed_database():
                     profit_share_percentage=Decimal("25.00"),
                     capital_account_id=account_map[p["capital_code"]].id,
                     drawings_account_id=account_map[p["drawings_code"]].id,
-                    payable_account_id=account_map[p["payable_code"]].id,
+                    payable_account_id=payable_acc.id,
                 )
                 session.add(founder)
 

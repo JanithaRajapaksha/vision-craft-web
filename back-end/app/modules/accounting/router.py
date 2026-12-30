@@ -45,6 +45,7 @@ from app.modules.founders.posting_service import (
     from_cents,
     get_founder_balances_cents,
     post_shared_event,
+    reverse_shared_event,
     today_colombo,
 )
 from app.modules.founders.split_engine import to_cents
@@ -213,6 +214,73 @@ async def record_quick_company_expense(
         lines=lines_res,
         created_at=saved_entry.created_at,
     )
+
+
+@router.post("/expenses/direct/{expense_id}/void", status_code=status.HTTP_200_OK)
+async def void_direct_company_expense(
+    expense_id: str,
+    payload: ReversalRequest,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_roles(UserRole.FOUNDER, UserRole.SUPER_ADMIN))],
+):
+    """Void a direct company expense by posting a reversal SharedEvent and JE (reason required)."""
+    reason = payload.reason.strip()
+    if not reason:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="A reason is required to void an expense.",
+        )
+
+    stmt = select(DirectExpense).where(DirectExpense.id == expense_id)
+    if db.bind and db.bind.dialect.name == "postgresql":
+        stmt = stmt.with_for_update()
+    direct = (await db.execute(stmt)).scalar_one_or_none()
+    if not direct:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Direct expense not found.",
+        )
+
+    if direct.voided_at is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Expense is already voided.",
+        )
+
+    event = (
+        await db.execute(
+            select(SharedEvent).where(
+                SharedEvent.source_type == "DIRECT_EXPENSE",
+                SharedEvent.source_id == direct.id,
+                SharedEvent.reversal_of_id.is_(None),
+            )
+        )
+    ).scalar_one_or_none()
+    if not event:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="No posted shared event found for this expense.",
+        )
+
+    await reverse_shared_event(
+        db,
+        original_event_id=event.id,
+        reason=reason,
+        reversed_by=current_user.id,
+    )
+
+    direct.voided_at = datetime.now(timezone.utc)
+    direct.voided_by = current_user.id
+    direct.void_reason = reason
+    await db.commit()
+
+    return {
+        "id": direct.id,
+        "expense_number": direct.expense_number,
+        "voided_at": direct.voided_at,
+        "void_reason": direct.void_reason,
+        "message": "Direct expense voided via reversal event.",
+    }
 
 
 @router.post("/journal/{entry_id}/reverse", response_model=JournalEntryResponse)

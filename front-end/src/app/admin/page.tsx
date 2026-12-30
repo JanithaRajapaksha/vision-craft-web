@@ -313,6 +313,8 @@ export default function AccountsPage() {
       let url = "";
       if (selectedClaim) {
         url = `/api/v1/founders/expenses/${selectedClaim.id}/void`;
+      } else if (isSelectedDirectExpenseVoidable && selectedActivity) {
+        url = `/api/v1/accounting/expenses/direct/${selectedActivity.source_id}/void`;
       } else if (selectedReceipt) {
         url = selectedReceipt.order_id
           ? `/api/v1/commercial/payments/${selectedReceipt.id}/void`
@@ -378,7 +380,15 @@ export default function AccountsPage() {
     );
   }
 
-  const allActivity = mySummary?.activity || [];
+  const rawActivity = mySummary?.activity || [];
+  const reversedSourceKeys = new Set(
+    rawActivity
+      .filter((a) => a.is_reversal)
+      .map((a) => `${a.source_type}:${a.source_id}`)
+  );
+  const allActivity = rawActivity.filter(
+    (a) => !a.is_reversal && !reversedSourceKeys.has(`${a.source_type}:${a.source_id}`)
+  );
   const visibleActivity = allActivity.slice(0, visibleActivityCount);
   const hasMoreActivity = allActivity.length > visibleActivityCount;
 
@@ -386,6 +396,11 @@ export default function AccountsPage() {
     selectedActivity?.source_type === "EXPENSE_CLAIM"
       ? expenseClaims.find((c) => c.id === selectedActivity.source_id) || null
       : null;
+
+  const isSelectedDirectExpenseVoidable =
+    selectedActivity?.source_type === "DIRECT_EXPENSE" &&
+    !selectedActivity.is_reversal &&
+    !reversedSourceKeys.has(`${selectedActivity.source_type}:${selectedActivity.source_id}`);
 
   const selectedSettlement =
     selectedActivity?.source_type === "SETTLEMENT"
@@ -1057,6 +1072,7 @@ export default function AccountsPage() {
                 ((selectedClaim &&
                   !selectedActivity.is_reversal &&
                   (selectedClaim.status === "POSTED" || selectedClaim.status === "APPROVED")) ||
+                  isSelectedDirectExpenseVoidable ||
                   (selectedReceipt &&
                     !selectedActivity.is_reversal &&
                     !selectedReceipt.voided_at) ||
@@ -1068,7 +1084,11 @@ export default function AccountsPage() {
                     onClick={() => setVoidTargetOpen(true)}
                     className="px-3.5 py-2 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold cursor-pointer"
                   >
-                    {selectedClaim ? "Void expense" : selectedReceipt ? "Void payment" : "Void settlement"}
+                    {selectedClaim || isSelectedDirectExpenseVoidable
+                      ? "Void expense"
+                      : selectedReceipt
+                      ? "Void payment"
+                      : "Void settlement"}
                   </button>
                 ) : (
                   <span />
