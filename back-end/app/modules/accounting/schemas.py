@@ -108,3 +108,28 @@ class ReconciliationResponse(BaseModel):
     ledger_balanced: bool
     founders: List[ReconciliationFounderRow]
 
+
+class ResetTransactionsRequest(BaseModel):
+    confirmation: str = Field(description="Must be 'RESET' to confirm backup and transaction reset.")
+    reset_order_payments: bool = Field(
+        default=True,
+        description="Also reset order payment_status to UNPAID and paid_amount_lkr to 0.00.",
+    )
+
+
+class ResetTransactionsResponse(BaseModel):
+    backup_filename: str
+    backup_size_bytes: int
+    total_rows_cleared: int
+    cleared_tables: dict[str, int]
+    orders_payment_reset: int
+    reset_at: datetime
+    message: str
+
+
+class TransactionBackupItem(BaseModel):
+    filename: str
+    size_bytes: int
+    created_at: datetime
+
+

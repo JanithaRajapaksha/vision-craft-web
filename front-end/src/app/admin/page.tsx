@@ -7,12 +7,14 @@ import { Sidebar } from "@/components/layout/sidebar";
 import { Header } from "@/components/layout/header";
 import { AddExpenseModal, AddExpenseAccount, AddExpenseFounder } from "@/components/accounts/add-expense-modal";
 import { AddPaymentModal, PayableOrder } from "@/components/accounts/add-payment-modal";
+import { ResetTransactionsModal } from "@/components/accounts/reset-transactions-modal";
 import { formatLKR } from "@/lib/utils";
 import { getStoredUser, getStoredToken, clearAuthSession, isFounder } from "@/lib/auth";
 import {
   ArrowRight,
   ArrowRightLeft,
   CheckCircle2,
+  DatabaseBackup,
   AlertCircle,
   Plus,
   Receipt,
@@ -138,6 +140,7 @@ export default function AccountsPage() {
   // Modals
   const [isExpenseModalOpen, setIsExpenseModalOpen] = useState(false);
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
+  const [isResetModalOpen, setIsResetModalOpen] = useState(false);
   const [isSettleModalOpen, setIsSettleModalOpen] = useState(false);
   const [selectedActivity, setSelectedActivity] = useState<PersonalActivityItem | null>(null);
   const [voidReasonInput, setVoidReasonInput] = useState<string>("");
@@ -716,6 +719,27 @@ export default function AccountsPage() {
               </div>
             )}
           </div>
+
+          {/* Founder Maintenance: Backup & Reset Transactions */}
+          <div className="bg-white rounded-2xl border border-rose-200/80 shadow-xs p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div>
+              <h3 className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                <DatabaseBackup className="w-4 h-4 text-rose-600" />
+                <span>Backup &amp; Reset Transactions</span>
+              </h3>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                Creates a compressed database backup first, then clears all accounting and founder transactions.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setIsResetModalOpen(true)}
+              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg border border-rose-300 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold shrink-0 transition cursor-pointer"
+            >
+              <DatabaseBackup className="w-3.5 h-3.5" />
+              <span>Reset Transactions</span>
+            </button>
+          </div>
         </main>
       </div>
 
@@ -743,6 +767,18 @@ export default function AccountsPage() {
         founders={founders}
         currentFounderId={currentFounderId}
         recordedByName={currentPartner}
+        onSuccess={async (msg) => {
+          setFeedbackMessage({ type: "success", text: msg });
+          await fetchData();
+        }}
+        onError={(msg) => setFeedbackMessage({ type: "error", text: msg })}
+        onUnauthorized={handleUnauthorized}
+      />
+
+      {/* Backup & Reset All Transactions Modal */}
+      <ResetTransactionsModal
+        isOpen={isResetModalOpen}
+        onClose={() => setIsResetModalOpen(false)}
         onSuccess={async (msg) => {
           setFeedbackMessage({ type: "success", text: msg });
           await fetchData();

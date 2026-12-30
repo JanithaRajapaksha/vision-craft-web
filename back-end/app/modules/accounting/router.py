@@ -4,6 +4,7 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Annotated, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import FileResponse
 from sqlalchemy import select, desc, func
 from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -22,6 +23,14 @@ from app.modules.accounting.schemas import (
     IncomeExpensesResponse,
     ReconciliationFounderRow,
     ReconciliationResponse,
+    ResetTransactionsRequest,
+    ResetTransactionsResponse,
+    TransactionBackupItem,
+)
+from app.modules.accounting.reset_service import (
+    backup_and_reset_transactions,
+    list_transaction_backups,
+    resolve_backup_file,
 )
 from app.modules.founders.models import (
     CustomerPaymentReceipt,
@@ -543,5 +552,66 @@ async def get_reconciliation_check(
         ledger_balanced=ledger_balanced,
         founders=rows,
     )
+
+
+@router.get("/transactions/backups", response_model=List[TransactionBackupItem])
+async def get_transaction_backups(
+    current_user: Annotated[User, Depends(require_roles(UserRole.FOUNDER, UserRole.SUPER_ADMIN))],
+):
+    """List pre-reset transaction backups (founders and super admins only)."""
+    return [TransactionBackupItem(**item) for item in list_transaction_backups()]
+
+
+@router.get("/transactions/backups/{filename}")
+async def download_transaction_backup(
+    filename: str,
+    current_user: Annotated[User, Depends(require_roles(UserRole.FOUNDER, UserRole.SUPER_ADMIN))],
+):
+    """Download a specific pre-reset transaction backup archive."""
+    path = resolve_backup_file(filename)
+    if path is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Backup file not found.",
+        )
+    return FileResponse(
+        path=path,
+        media_type="application/gzip",
+        filename=path.name,
+    )
+
+
+@router.post("/transactions/reset", response_model=ResetTransactionsResponse)
+async def reset_all_transactions(
+    payload: ResetTransactionsRequest,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    current_user: Annotated[User, Depends(require_roles(UserRole.FOUNDER, UserRole.SUPER_ADMIN))],
+):
+    """
+    Create a verified compressed backup of all transaction tables, then clear all
+    transactions, zero account balances, restart shared_events_seq (PostgreSQL), and
+    optionally reset order payment statuses to UNPAID.
+    """
+    if payload.confirmation.strip().upper() != "RESET":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Confirmation must be 'RESET' to clear all transactions.",
+        )
+
+    try:
+        result = await backup_and_reset_transactions(
+            db,
+            requested_by_id=current_user.id,
+            requested_by_name=current_user.full_name,
+            reset_order_payments=payload.reset_order_payments,
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Backup & reset failed: {exc}",
+        ) from exc
+
+    return ResetTransactionsResponse(**result)
+
 
 
