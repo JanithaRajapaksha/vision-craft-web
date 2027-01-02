@@ -8,6 +8,8 @@ import { PCBViewer, DrillHoleData, PadData } from "@/components/3d/pcb-viewer";
 import { formatLKR } from "@/lib/utils";
 import { buildWhatsAppUrl, BUSINESS_WHATSAPP_NUMBER } from "@/lib/whatsapp";
 import { getStoredUser, getStoredToken, isFounder, AuthUser } from "@/lib/auth";
+import { IS_DEMO_MODE } from "@/lib/config";
+import { SampleBoardButton } from "@/components/dev/sample-board-button";
 import {
   Cpu,
   UploadCloud,
@@ -493,7 +495,9 @@ export default function EngineeringPCBPage() {
                   <Cpu className="w-12 h-12 mx-auto mb-2 opacity-40 text-emerald-400" />
                   <p className="text-sm font-semibold text-slate-300">No PCB Design Loaded</p>
                   <p className="text-xs text-slate-500 mt-1">
-                    Upload a Gerber ZIP package or click "Benchmark Board" to inspect CNC milling toolpaths.
+                    {IS_DEMO_MODE
+                      ? 'Upload a Gerber ZIP package or click "Try Sample Board" to inspect CNC milling toolpaths.'
+                      : "Upload a Gerber ZIP package to inspect CNC milling toolpaths."}
                   </p>
                 </div>
               )}
@@ -523,15 +527,12 @@ export default function EngineeringPCBPage() {
                   PCB Printing
                 </h3>
               </div>
-              <button
-                type="button"
-                onClick={() => loadBenchmarkBoard()}
-                disabled={analyzing}
-                className="flex items-center space-x-1 px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-lg text-[11px] font-bold transition-all cursor-pointer disabled:opacity-50"
-              >
-                <Sparkles className="w-3 h-3 text-emerald-600" />
-                <span>Try Sample Board</span>
-              </button>
+              {IS_DEMO_MODE && (
+                <SampleBoardButton
+                  disabled={analyzing}
+                  onClick={() => loadBenchmarkBoard()}
+                />
+              )}
             </div>
 
             {/* Scrollable Configuration Controls */}

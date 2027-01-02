@@ -43,6 +43,9 @@ SKIP_EXACT = {
     # Runtime / environment overrides managed on the VM
     "ENVIRONMENT",
     "DEBUG",
+    "DEMO_MODE",
+    "NEXT_PUBLIC_APP_ENV",
+    "NEXT_PUBLIC_DEMO_MODE",
     "SECRET_KEY",
     "ALGORITHM",
     "ACCESS_TOKEN_EXPIRE_MINUTES",

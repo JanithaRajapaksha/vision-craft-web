@@ -111,6 +111,11 @@ export function PublicFooter() {
                 </Link>
               </li>
               <li>
+                <Link href="/contact" className="hover:text-white transition">
+                  Contact Us
+                </Link>
+              </li>
+              <li>
                 <Link href="/login" className="hover:text-white transition">
                   Sign In / Register
                 </Link>

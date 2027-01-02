@@ -206,6 +206,14 @@ export function PublicHeader({ onHomepage = false }: PublicHeaderProps) {
             Locations
           </a>
           <Link
+            href="/contact"
+            className={`transition-colors ${
+              pathname === "/contact" ? "text-blue-400" : "hover:text-blue-400"
+            }`}
+          >
+            Contact
+          </Link>
+          <Link
             href="/3d-printing"
             className="text-blue-400 hover:text-blue-300 transition-colors flex items-center space-x-1"
           >
@@ -355,8 +363,17 @@ export function PublicHeader({ onHomepage = false }: PublicHeaderProps) {
             onClick={() => setMobileMenuOpen(false)}
             className="block text-sm font-medium text-slate-200 py-2 border-b border-slate-800"
           >
-            Locations &amp; Contact
+            Locations
           </a>
+          <Link
+            href="/contact"
+            onClick={() => setMobileMenuOpen(false)}
+            className={`block text-sm font-medium py-2 border-b border-slate-800 ${
+              pathname === "/contact" ? "text-blue-400" : "text-slate-200"
+            }`}
+          >
+            Contact Us
+          </Link>
           <div className="grid grid-cols-2 gap-2 pt-2">
             <Link
               href="/3d-printing"

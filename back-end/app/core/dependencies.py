@@ -1,9 +1,10 @@
 """FastAPI dependencies: Database sessions, current user authentication, and RBAC."""
 from typing import Annotated, List
-from fastapi import Depends, Header
+from fastapi import Depends, Header, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.config import settings
 from app.core.database import get_db
 from app.core.exceptions import AuthenticationError, AuthorizationError
 from app.core.security import decode_access_token
@@ -70,4 +71,14 @@ def require_roles(*allowed_roles: UserRole):
         return current_user
 
     return role_checker
+
+
+def require_demo_mode() -> None:
+    """Block demo/test-only API endpoints when DEMO_MODE is disabled."""
+    if not settings.is_demo_mode:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This demo/test endpoint is disabled in the current environment.",
+        )
+
 

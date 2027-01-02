@@ -97,6 +97,12 @@ npm run dev
 ```
 
 ### Hybrid Local Run (Postgres & OrcaSlicer in Docker, Backend & Frontend Native)
+Run everything with a single command:
+```bash
+./scripts/dev.sh
+# Optional flags: --with-redis  --build  --stop-docker
+```
+Or start each service manually:
 ```bash
 # 1. Start Docker services (add `redis` if you need Celery background tasks)
 docker compose up -d postgres orca_slicer
@@ -183,7 +189,59 @@ docker exec visioncraft_postgres psql \
 
 ---
 
-## 7. Phased Implementation Roadmap
+## 7. Environment Modes & Demo Mode (`DEMO_MODE`)
+
+Vision Craft Web uses centralized configuration for `development`, `staging`, and `production` environments:
+
+- **Backend config:** `back-end/app/config.py` (`ENVIRONMENT`, `DEMO_MODE`, `settings.is_demo_mode`)
+- **Frontend config:** `front-end/src/lib/config.ts` (`NEXT_PUBLIC_APP_ENV`, `NEXT_PUBLIC_DEMO_MODE`, `appConfig`)
+- **Dev/Demo-only UI components:** `front-end/src/components/dev/`
+
+| Environment | Default `DEMO_MODE` | Can override? |
+|---|---|---|
+| `development` | `true` | Yes (`DEMO_MODE=false` / `NEXT_PUBLIC_DEMO_MODE=false`) |
+| `staging` | `false` | Yes (`DEMO_MODE=true` / `NEXT_PUBLIC_DEMO_MODE=true`) |
+| `production` | `false` | **No** — always forced `false` on both backend and frontend |
+
+### Enabling Demo Mode (Local Development / Staging)
+```bash
+# Backend (.env)
+ENVIRONMENT=development
+DEMO_MODE=true
+
+# Frontend (.env or build args)
+NEXT_PUBLIC_APP_ENV=development
+NEXT_PUBLIC_DEMO_MODE=true
+```
+
+### Disabling Demo Mode (Production)
+```bash
+ENVIRONMENT=production
+DEMO_MODE=false
+NEXT_PUBLIC_APP_ENV=production
+NEXT_PUBLIC_DEMO_MODE=false
+```
+
+### What `DEMO_MODE` Controls
+- **Frontend UI (hidden & excluded from production behavior):**
+  - Quick Co-Founder & Demo Customer login buttons on `/login` (`components/dev/demo-login-panel.tsx`)
+  - **Try Sample Model** button on `/3d-printing` (`components/dev/sample-cube-button.tsx`)
+  - **Try Sample Board** button on `/pcb-printing` (`components/dev/sample-board-button.tsx`)
+- **Backend API (returns `403 Forbidden` when disabled):**
+  - `POST /api/v1/3d-printing/sample-cube`
+  - `POST /api/v1/pcb/sample-board`
+  - `POST /api/v1/system/resources/reset`
+- **Public Runtime Config:**
+  - `GET /api/v1/config` and `GET /api/v1/health` expose the active `environment` and `demo_mode` state (no secrets).
+
+### Production Print Queue Safety
+Even when `DEMO_MODE=true` (such as in local development or staging), sample/test-print jobs are explicitly blocked from entering the real production print queue:
+- `sample-cube` slicing jobs are tagged with `status="DEMO_SAMPLE"` and `pricing_breakdown["is_demo"]=true`, and rejected by `POST /api/v1/commercial/orders/from-slice`.
+- `Benchmark_50x50mm_SingleLayer` PCB boards are rejected by `POST /api/v1/pcb/order`.
+
+---
+
+## 8. Phased Implementation Roadmap
 
 1. **Phase 1: Foundation, DB, Storage & RBAC**
 2. **Phase 2: Accounting Engine & Four-Founder Module**

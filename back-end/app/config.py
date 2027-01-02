@@ -1,20 +1,104 @@
 """Application Configuration using Pydantic Settings."""
+from enum import Enum
+import logging
 from pathlib import Path
 from typing import Optional
-from pydantic import field_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+logger = logging.getLogger(__name__)
+
+
+class AppEnvironment(str, Enum):
+    DEVELOPMENT = "development"
+    STAGING = "staging"
+    PRODUCTION = "production"
+
+
+_ENV_ALIASES = {
+    "dev": AppEnvironment.DEVELOPMENT.value,
+    "development": AppEnvironment.DEVELOPMENT.value,
+    "local": AppEnvironment.DEVELOPMENT.value,
+    "stage": AppEnvironment.STAGING.value,
+    "staging": AppEnvironment.STAGING.value,
+    "prod": AppEnvironment.PRODUCTION.value,
+    "production": AppEnvironment.PRODUCTION.value,
+}
+
+
+def _parse_bool(value) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() in ("true", "1", "t", "yes", "on", "debug")
+    return bool(value)
+
+
 class Settings(BaseSettings):
-    ENVIRONMENT: str = "development"
+    ENVIRONMENT: str = AppEnvironment.DEVELOPMENT.value
     DEBUG: bool = False
+    # Centralized demo/test feature flag.
+    # - development: defaults to True if unset
+    # - staging: defaults to False if unset (can be explicitly enabled)
+    # - production: ALWAYS forced to False for safety
+    DEMO_MODE: Optional[bool] = None
+
+    @field_validator("ENVIRONMENT", mode="before")
+    @classmethod
+    def normalize_environment(cls, v):
+        if v is None:
+            return AppEnvironment.DEVELOPMENT.value
+        raw = str(v).strip().lower()
+        normalized = _ENV_ALIASES.get(raw)
+        if not normalized:
+            raise ValueError(
+                f"Invalid ENVIRONMENT '{v}'. Must be one of: development, staging, production."
+            )
+        return normalized
 
     @field_validator("DEBUG", mode="before")
     @classmethod
     def parse_debug(cls, v):
-        if isinstance(v, str):
-            return v.lower() in ("true", "1", "t", "yes", "debug")
-        return bool(v)
+        return _parse_bool(v)
+
+    @field_validator("DEMO_MODE", mode="before")
+    @classmethod
+    def parse_demo_mode(cls, v):
+        if v is None or (isinstance(v, str) and v.strip() == ""):
+            return None
+        return _parse_bool(v)
+
+    @model_validator(mode="after")
+    def resolve_environment_defaults(self):
+        if self.ENVIRONMENT == AppEnvironment.PRODUCTION.value:
+            if self.DEMO_MODE is True:
+                logger.warning(
+                    "DEMO_MODE=true was requested while ENVIRONMENT=production. "
+                    "Forcing DEMO_MODE=False for production safety."
+                )
+            self.DEMO_MODE = False
+        elif self.DEMO_MODE is None:
+            self.DEMO_MODE = self.ENVIRONMENT == AppEnvironment.DEVELOPMENT.value
+        return self
+
+    @property
+    def is_development(self) -> bool:
+        return self.ENVIRONMENT == AppEnvironment.DEVELOPMENT.value
+
+    @property
+    def is_staging(self) -> bool:
+        return self.ENVIRONMENT == AppEnvironment.STAGING.value
+
+    @property
+    def is_production(self) -> bool:
+        return self.ENVIRONMENT == AppEnvironment.PRODUCTION.value
+
+    @property
+    def is_demo_mode(self) -> bool:
+        """Single source of truth for whether demo/test features are active."""
+        return bool(self.DEMO_MODE) and not self.is_production
+
     APP_NAME: str = "Vision Craft OS"
     COMPANY_NAME: str = "Vision Craft"
     SECRET_KEY: str = "visioncraft-secure-secret-key-32-bytes-janitha-lalitha-thakshila-melanka"

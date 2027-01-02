@@ -11,7 +11,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
-from app.core.dependencies import get_current_user, get_optional_user, require_roles
+from app.core.dependencies import get_current_user, get_optional_user, require_demo_mode, require_roles
+from app.core.demo import SAMPLE_PCB_BOARD_NAME, assert_not_demo_pcb_for_production_queue
 from app.modules.auth.models import User, UserRole
 from app.modules.commercial.models import (
     Quotation,
@@ -241,7 +242,7 @@ async def upload_and_analyze_pcb(
 _SAMPLE_BOARD_CACHE: dict[float, dict] = {}
 
 
-@router.post("/sample-board")
+@router.post("/sample-board", dependencies=[Depends(require_demo_mode)])
 async def generate_and_analyze_sample_board(
     rate_per_cm2_lkr: Optional[Decimal] = None,
     pcb_thickness_mm: float = 1.6,
@@ -282,7 +283,7 @@ async def generate_and_analyze_sample_board(
 
     return _serialize_pcb_analysis(
         is_staff=is_staff,
-        board_name="Benchmark_50x50mm_SingleLayer",
+        board_name=SAMPLE_PCB_BOARD_NAME,
         analysis=analysis,
     )
 
@@ -322,6 +323,7 @@ async def create_quotation_from_pcb(
     Internal suggested price from area is stored inside technical_details for founders only.
     """
     is_staff = _is_staff_user(current_user)
+    assert_not_demo_pcb_for_production_queue(payload.board_name)
     if not payload.customer_name or not payload.customer_name.strip():
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Customer name is required.")
     if not payload.customer_email and not payload.customer_phone:
@@ -414,6 +416,7 @@ async def create_order_from_pcb(
     payment until a founder sets the final price) and no price fields are returned.
     """
     is_staff = _is_staff_user(current_user)
+    assert_not_demo_pcb_for_production_queue(payload.board_name)
     if not payload.customer_name or not payload.customer_name.strip():
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Customer name is required.")
     if not payload.customer_email and not payload.customer_phone:

@@ -98,6 +98,8 @@ services:
       dockerfile: Dockerfile
       args:
         - BACKEND_URL=http://backend:8000
+        - NEXT_PUBLIC_APP_ENV=${ENVIRONMENT:-production}
+        - NEXT_PUBLIC_DEMO_MODE=${DEMO_MODE:-false}
     container_name: visioncraft_frontend
     restart: unless-stopped
     environment:

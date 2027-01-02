@@ -15,7 +15,8 @@ from sqlalchemy import select, desc
 from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
-from app.core.dependencies import get_current_user, get_optional_user
+from app.core.dependencies import get_current_user, get_optional_user, require_demo_mode
+from app.core.demo import DEMO_SLICING_JOB_STATUS
 from app.core.storage import get_storage
 from app.modules.auth.models import User, UserRole
 from app.modules.commercial.models import Order, OrderItem, Quotation, QuotationItem
@@ -298,8 +299,8 @@ async def upload_and_slice_stl(
         gcode_file_path=None,
         rate_per_gram_lkr=effective_rate,
         calculated_price_lkr=pricing["calculated_price_lkr"],
-        pricing_breakdown=pricing,
-        status="COMPLETED",
+        pricing_breakdown={**pricing, "is_demo": True},
+        status=DEMO_SLICING_JOB_STATUS,
     )
     db.add(slicing_job)
     await db.commit()
@@ -318,7 +319,7 @@ async def upload_and_slice_stl(
     )
 
 
-@router.post("/sample-cube")
+@router.post("/sample-cube", dependencies=[Depends(require_demo_mode)])
 async def generate_and_slice_sample_cube(
     size_mm: float = 20.0,
     layer_height: float = 0.20,
@@ -419,8 +420,8 @@ async def generate_and_slice_sample_cube(
         gcode_file_path=None,
         rate_per_gram_lkr=effective_rate,
         calculated_price_lkr=pricing["calculated_price_lkr"],
-        pricing_breakdown=pricing,
-        status="COMPLETED",
+        pricing_breakdown={**pricing, "is_demo": True},
+        status=DEMO_SLICING_JOB_STATUS,
     )
     db.add(slicing_job)
     await db.commit()
@@ -452,6 +453,8 @@ async def list_slicing_jobs(
         .order_by(desc(SlicingJob.created_at))
         .limit(20)
     )
+    if not settings.is_demo_mode:
+        query = query.where(SlicingJob.status != DEMO_SLICING_JOB_STATUS)
     res = await db.execute(query)
     jobs = res.scalars().all()
 

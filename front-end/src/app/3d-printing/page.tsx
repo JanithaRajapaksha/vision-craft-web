@@ -8,6 +8,8 @@ import { STLViewer } from "@/components/3d/stl-viewer";
 import { formatLKR } from "@/lib/utils";
 import { buildWhatsAppUrl, BUSINESS_WHATSAPP_NUMBER } from "@/lib/whatsapp";
 import { getStoredUser, getStoredToken, isFounder, AuthUser } from "@/lib/auth";
+import { IS_DEMO_MODE } from "@/lib/config";
+import { SampleCubeButton } from "@/components/dev/sample-cube-button";
 import {
   Layers,
   UploadCloud,
@@ -473,15 +475,9 @@ _Vision Craft Engineering Solutions, Colombo, Sri Lanka_`;
           </div>
 
           <div className="flex items-center space-x-2">
-            <button
-              type="button"
-              onClick={handleTestSampleCube}
-              disabled={loading}
-              className="flex items-center space-x-1.5 px-3 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg shadow-sm transition-all cursor-pointer shrink-0"
-            >
-              <Sparkles className="w-3.5 h-3.5 text-blue-600" />
-              <span>Try Sample Model</span>
-            </button>
+            {IS_DEMO_MODE && (
+              <SampleCubeButton disabled={loading} onClick={handleTestSampleCube} />
+            )}
           </div>
         </div>
 
@@ -747,7 +743,9 @@ _Vision Craft Engineering Solutions, Colombo, Sri Lanka_`;
                   <Layers className="w-7 h-7 text-slate-300 mb-1" />
                   <span className="font-bold text-xs text-slate-700">No Model Sliced Yet</span>
                   <p className="text-[10px] text-slate-400 mt-0.5 max-w-xs">
-                    Choose an .stl model or use 1-Click Test Cube to see the estimated weight and print time.
+                    {IS_DEMO_MODE
+                      ? "Choose an .stl model or use Try Sample Model to see the estimated weight and print time."
+                      : "Choose an .stl model to see the estimated weight and print time."}
                   </p>
                 </div>
               )}

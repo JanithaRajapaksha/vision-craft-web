@@ -1,6 +1,7 @@
 """System Resource & Per-Module Telemetry Router."""
 from typing import List, Dict, Any
-from fastapi import APIRouter, status
+from fastapi import APIRouter, Depends, status
+from app.core.dependencies import require_demo_mode
 from app.modules.system.tracker import tracker
 from app.modules.system.schemas import SystemResourcesResponse, ModuleResourceMetrics
 
@@ -26,7 +27,7 @@ async def get_module_resource_breakdown():
     return telemetry["modules"]
 
 
-@router.post("/resources/reset", status_code=status.HTTP_200_OK)
+@router.post("/resources/reset", status_code=status.HTTP_200_OK, dependencies=[Depends(require_demo_mode)])
 async def reset_resource_counters():
     """
     Resets request and computation counters for benchmark testing.

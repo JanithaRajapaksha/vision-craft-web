@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.core.database import get_db
 from app.core.dependencies import get_current_user, get_optional_user, require_roles
+from app.core.demo import assert_not_demo_slicing_job_for_production_queue
 from app.core.email import (
     EmailConfigurationError,
     EmailDeliveryError,
@@ -358,6 +359,8 @@ async def create_order_from_slice(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Slicing job '{payload.slicing_job_id}' not found.",
         )
+
+    assert_not_demo_slicing_job_for_production_queue(job)
 
     order_number = await get_next_order_number(db)
     now = datetime.now(timezone.utc)

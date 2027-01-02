@@ -144,8 +144,28 @@ async def health_check():
     return {
         "status": "healthy",
         "environment": settings.ENVIRONMENT,
+        "demo_mode": settings.is_demo_mode,
         "app_name": settings.APP_NAME,
         "currency": settings.DEFAULT_CURRENCY,
+    }
+
+
+@app.get("/api/v1/config", tags=["Configuration"])
+async def get_public_config():
+    """Expose non-sensitive runtime environment & feature flags."""
+    demo = settings.is_demo_mode
+    return {
+        "environment": settings.ENVIRONMENT,
+        "app_name": settings.APP_NAME,
+        "company_name": settings.COMPANY_NAME,
+        "currency": settings.DEFAULT_CURRENCY,
+        "demo_mode": demo,
+        "features": {
+            "demo_login": demo,
+            "sample_3d_model": demo,
+            "sample_pcb_board": demo,
+            "dev_shortcuts": demo,
+        },
     }
 
 
